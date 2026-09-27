@@ -8,6 +8,18 @@ The open **PlayOS Marketplace**: publishing, discovering, installing, and
 updating PlayOS applications, games, themes, and developer content. Marketplace
 behavior is specified in `playos-spec` (Part XI); this repository implements it.
 
+The governing spec chapters now exist:
+
+- **Part X — Package Format (`.gpk`)** → `playos-spec/src/package-format.md`
+  (container layout, header JSON, Merkle tree, signature, install/rollback).
+- **Part XI — Cloud and Marketplace** → `playos-spec/src/marketplace.md`
+  (catalog format, multi-store model, entitlements, publishing, trust).
+- **Part XII — Store Client Surface** → `playos-spec/src/store-client.md`
+  (`playos_store.h`, worker-process model, shell Store screen, error model).
+
+Schemas: `playos-spec/schemas/gpk-header-v1.json`, `schemas/catalog-v1.json`.
+The historical `.play` extension is superseded by **`.gpk`**.
+
 ## Golden rules
 
 1. **SDK-first.** A developer using the PlayOS SDK can publish without owning a
