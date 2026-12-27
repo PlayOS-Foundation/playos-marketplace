@@ -59,3 +59,7 @@ The historical `.play` extension is superseded by **`.gpk`**.
 - Marketplace services, publishing flows, and client integration live here.
 - The package format and entitlement contracts live in `playos-spec`.
 - The VPS deployment pieces live in `playos-cloud/identity` and `playos-marketplace/docs`.
+
+## Container user (Sprint 120)
+
+The runtime image runs as uid/gid 65532 (`USER 65532:65532`). When deployed on the VPS, `/srv/marketplace` and the store-key seed mounted at `/run/secrets/store-key.sec` must be owned by 65532 with mode 0700/0600 respectively (S118 deploy notes). See `playos-cloud/docs/security-hardening.md`.
