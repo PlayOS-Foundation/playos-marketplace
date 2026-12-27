@@ -584,6 +584,28 @@ static void test_install_update_rollback_uninstall(void)
     }
 }
 
+static void test_multi_version(void)
+{
+    char *install_args[] = {"install", "worker-store",
+                            "com.playos.s24-worker", NULL};
+    char *uninstall_args[] = {"uninstall", "com.playos.s24-worker", NULL};
+    char ev[32768];
+    char path[600], buf[2048];
+    int rc;
+
+    set_catalog("catalog-multi.json");
+    rc = run_worker(1, NULL, install_args, ev, sizeof(ev));
+    CHECK(rc == 0 && has_event(ev, "complete"),
+          "multi-version catalog install ok");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-worker/manifest.json",
+             g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "\"version\":\"1.1.0\"") != NULL,
+          "multi-version catalog selects highest version");
+    rc = run_worker(1, NULL, uninstall_args, ev, sizeof(ev));
+    CHECK(rc == 0 && has_event(ev, "complete"), "multi-version uninstall ok");
+}
+
 static void test_catalog_errors(void)
 {
     char *args[] = {"refresh-catalog", "worker-store", NULL};
@@ -632,6 +654,8 @@ int main(void)
     fixture_to("tampered.gpk", buf, 0644);
     snprintf(buf, sizeof(buf), "%s/badhash.gpk", g_www);
     fixture_to("badhash.gpk", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/catalog-multi.json", g_www);
+    fixture_to("catalog-multi.json", buf, 0644);
 
     if (start_server() != 0) {
         fprintf(stderr, "cannot start test HTTP server on port %d\n",
@@ -642,6 +666,7 @@ int main(void)
     test_refresh();
     test_install_update_rollback_uninstall();
     test_catalog_errors();
+    test_multi_version();
 
     stop_server();
     snprintf(buf, sizeof(buf), "rm -rf '%s'", g_base);

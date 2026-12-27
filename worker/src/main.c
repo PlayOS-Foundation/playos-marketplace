@@ -675,6 +675,49 @@ static int wk_cmd_uninstall(struct worker_ctx *ctx, const char *app_id)
     return wk_success(ctx, "", app_id);
 }
 
+/* Compare dotted version strings; numeric components compare numerically. */
+static int wk_version_cmp(const char *a, const char *b)
+{
+    while (*a || *b) {
+        const char *ea = a, *eb = b;
+        size_t la, lb;
+        while (*ea && *ea != '.')
+            ea++;
+        while (*eb && *eb != '.')
+            eb++;
+        la = (size_t)(ea - a);
+        lb = (size_t)(eb - b);
+        {
+            int da = 1, db = 1;
+            size_t i;
+            for (i = 0; i < la; i++)
+                if (a[i] < '0' || a[i] > '9')
+                    da = 0;
+            for (i = 0; i < lb; i++)
+                if (b[i] < '0' || b[i] > '9')
+                    db = 0;
+            if (da && db) {
+                while (la > 1 && *a == '0') { a++; la--; }
+                while (lb > 1 && *b == '0') { b++; lb--; }
+                if (la != lb)
+                    return la < lb ? -1 : 1;
+                if (la && memcmp(a, b, la) != 0)
+                    return memcmp(a, b, la) < 0 ? -1 : 1;
+            } else {
+                size_t min = la < lb ? la : lb;
+                int c = min ? memcmp(a, b, min) : 0;
+                if (c != 0)
+                    return c < 0 ? -1 : 1;
+                if (la != lb)
+                    return la < lb ? -1 : 1;
+            }
+        }
+        a = *ea ? ea + 1 : ea;
+        b = *eb ? eb + 1 : eb;
+    }
+    return 0;
+}
+
 static int wk_cmd_install_update(struct worker_ctx *ctx,
                                  const char *store_id_arg,
                                  const char *app_id, int is_update)
@@ -765,10 +808,10 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
         return wk_fail(ctx, store_id, app_id, err_code, detail);
 
     for (i = 0; i < cat.item_count; i++) {
-        if (strcmp(cat.items[i].app_id, app_id) == 0) {
+        if (strcmp(cat.items[i].app_id, app_id) != 0)
+            continue;
+        if (!item || wk_version_cmp(cat.items[i].version, item->version) > 0)
             item = &cat.items[i];
-            break;
-        }
     }
     if (!item) {
         playos_verify_catalog_free(&cat);
