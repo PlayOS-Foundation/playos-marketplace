@@ -62,4 +62,4 @@ The historical `.play` extension is superseded by **`.gpk`**.
 
 ## Container user (Sprint 120)
 
-The runtime image runs as uid/gid 65532 (`USER 65532:65532`). When deployed on the VPS, `/srv/marketplace` and the store-key seed mounted at `/run/secrets/store-key.sec` must be owned by 65532 with mode 0700/0600 respectively (S118 deploy notes). See `playos-cloud/docs/security-hardening.md`.
+The runtime image runs as uid/gid 65532 (`USER 65532:65532`). When deployed on the VPS, `/srv/marketplace` and the store-key seed mounted at `/run/secrets/store-key.sec` must be owned by 65532 (volume dirs 755, store-key seed 600, parent `marketplace/` 700); the official VPS runbook is `docs/vps-deploy.md` and `playos-cloud/docs/security-hardening.md`.

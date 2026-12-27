@@ -4,8 +4,8 @@
 upload signed `.gpk` packages, stores metadata in PostgreSQL and package bytes on
 the filesystem, and serves a store-key-signed `catalog-v1` document plus the
 package download URLs. It is the hosted P3 companion to the static store tooling
-(`playos store serve`/`playos publish --store <dir>`), and the VPS deployment
-runbook is Sprint 118 (`docs/vps-deploy.md` in the same repo once deployed).
+(`playos store serve`/`playos publish --store <dir>`), and the official VPS deployment
+runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`).
 
 ## Prerequisites
 
@@ -144,7 +144,8 @@ See [`api/marketplace-v1.yaml`](../api/marketplace-v1.yaml) for the full contrac
   `package_conflict`). Run one `marketplaced` replica against the volume.
 - Self-host drop-in: the same image/compose works for LAN/community stores; point
   `PLAYOS_MARKETPLACE_PUBLIC_BASE_URL`, the issuer/JWKS and the store id/name at
-  your deployment. Sprint 118 documents the official VPS volume/deploy/backups.
+  your deployment. [`docs/vps-deploy.md`](vps-deploy.md) documents the official VPS
+  volume/deploy/backups (Sprint 118).
 
 ## Keycloak publisher client
 
