@@ -552,7 +552,7 @@ static int wk_fetch_catalog(struct worker_ctx *ctx,
                            PLAYOS_VERIFY_CATALOG_MAX, &raw, &len,
                            derr, sizeof(derr)) != 0) {
         snprintf(err_code, err_code_sz, "catalog_fetch_failed");
-        snprintf(detail, detail_sz, "catalog fetch failed: %s", derr);
+        snprintf(detail, detail_sz, "catalog fetch failed: %.200s", derr);
         return -1;
     }
     verr[0] = '\0';
