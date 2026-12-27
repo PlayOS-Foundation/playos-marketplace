@@ -1,0 +1,396 @@
+openapi: 3.0.3
+info:
+  title: PlayOS Marketplace API
+  version: "1"
+  description: |
+    API-first hosted marketplace for signed PlayOS `.gpk` packages (Sprint 117).
+    Public read endpoints (`/store`, `/catalog.json`, `/apps/{app_id}`, `/packages/...`)
+    serve a store-key-signed `catalog-v1` document and published package bytes.
+    Publisher endpoints require a Keycloak OIDC access token (RS256) whose
+    `realm_access.roles` (or top-level `roles`) contains `publisher` or `admin`
+    and whose `azp`/`aud` is an allowed client (`playos-web`, `playos-publisher`).
+    v1 is free content only; package bytes are accepted only if their `.gpk`
+    signature verifies against the configured allowed platform/publisher keys.
+
+servers:
+  - url: http://localhost:8080
+    description: local development (docker compose dev)
+  - url: https://store.playos.dev
+    description: official hosted store (Sprint 118)
+
+security:
+  - bearerAuth: []
+
+paths:
+  /healthz:
+    get:
+      summary: Health probe (DB ping)
+      security: []
+      responses:
+        '200':
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, service]
+                properties:
+                  ok: {type: boolean}
+                  service: {type: string, example: marketplace}
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/marketplace/store:
+    get:
+      summary: Public store metadata and store public key
+      security: []
+      responses:
+        '200':
+          description: Store metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Store'
+  /api/v1/marketplace/catalog.json:
+    get:
+      summary: Signed catalog-v1 document (canonical JSON bytes)
+      security: []
+      responses:
+        '200':
+          description: Signed catalog
+          headers:
+            ETag: {schema: {type: string}}
+            Cache-Control: {schema: {type: string, example: no-cache}}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Catalog'
+        '304':
+          description: Not modified (If-None-Match matches)
+  /api/v1/marketplace/apps/{app_id}:
+    get:
+      summary: Published versions of one app
+      security: []
+      parameters:
+        - name: app_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: App versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, app_id, versions]
+                properties:
+                  ok: {type: boolean}
+                  app_id: {type: string}
+                  versions:
+                    type: array
+                    items: {$ref: '#/components/schemas/AppVersion'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages:
+    get:
+      summary: List packages (publisher owns; admin sees all)
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [draft, published, unpublished]}
+      responses:
+        '200':
+          description: Package list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, packages]
+                properties:
+                  ok: {type: boolean}
+                  packages:
+                    type: array
+                    items: {$ref: '#/components/schemas/Package'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      summary: Upload a signed .gpk (verified and stored as draft)
+      description: |
+        `multipart/form-data` with part `file` containing the `.gpk`. The
+        server verifies GPK1 structure, compatibility (api_version/architecture),
+        Ed25519 signature against allowed keys, per-file SHA-256/Merkle root and
+        canonical manifest, then stores the bytes atomically. Same
+        `(app_id, version, sha256)` is idempotent (`200`, `duplicate:true`);
+        a different package for the same app/version is `409 package_conflict`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Stored as draft
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadResult'}
+        '200':
+          description: Idempotent duplicate
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422':
+          description: Package verification failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/marketplace/packages/{app_id}/{version}:
+    get:
+      summary: Package metadata (published public; drafts owner/admin only)
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Package metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, package]
+                properties:
+                  ok: {type: boolean}
+                  package: {$ref: '#/components/schemas/Package'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/publish:
+    post:
+      summary: Publish a package (owner publisher or admin); re-signs catalog
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '200':
+          description: Published
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/unpublish:
+    post:
+      summary: Unpublish a package (owner publisher or admin); re-signs catalog
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '200':
+          description: Unpublished
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /packages/{app_id}/{version}/{filename}:
+    get:
+      summary: Download a published package (or its icon)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+        - name: filename
+          in: path
+          required: true
+          description: '`<app_id>-<version>.gpk` or `icon.png`'
+          schema: {type: string}
+      responses:
+        '200':
+          description: File bytes (supports Range and HEAD)
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    AppID:
+      name: app_id
+      in: path
+      required: true
+      schema: {type: string}
+    Version:
+      name: version
+      in: path
+      required: true
+      schema: {type: string}
+  responses:
+    BadRequest:
+      description: Invalid request
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: Missing or invalid bearer token
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: Valid token lacking publisher/admin role or package ownership
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: Resource not found
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: Conflict (e.g. package_conflict)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PayloadTooLarge:
+      description: Upload exceeds the configured limit
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: Dependency unavailable
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      required: [ok, error]
+      properties:
+        ok: {type: boolean, example: false}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: |
+                Stable error code: unauthorized, forbidden_publisher, not_found,
+                package_conflict, payload_too_large, bad_request, method_not_allowed,
+                invalid_package, invalid_structure, invalid_header, invalid_signature,
+                invalid_manifest, manifest_missing, manifest_mismatch, unsupported_format,
+                unsupported_type, api_too_new, arch_mismatch, size_mismatch, hash_mismatch,
+                bad_merkle, unsafe_path, duplicate_path, unavailable, internal.
+            message: {type: string}
+    Store:
+      type: object
+      required: [ok, store_id, name, public_key, catalog_url, api_base, status]
+      properties:
+        ok: {type: boolean}
+        store_id: {type: string}
+        name: {type: string}
+        public_key:
+          type: string
+          description: base64 Ed25519 public key (32 raw bytes)
+        public_key_fingerprint: {type: string}
+        catalog_url: {type: string, format: uri}
+        api_base: {type: string, format: uri}
+        status: {type: string, example: ok}
+    CatalogItem:
+      type: object
+      required: [app_id, type, version, size, sha256, url, min_api]
+      additionalProperties: false
+      properties:
+        app_id: {type: string}
+        type: {type: string, enum: [game, theme]}
+        version: {type: string}
+        size: {type: integer, minimum: 1}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        url: {type: string, format: uri}
+        min_api: {type: integer, minimum: 1}
+        name: {type: string}
+        description: {type: string}
+        icon_url: {type: string, format: uri}
+    Catalog:
+      type: object
+      required: [catalog_version, store_id, generated_at, items, signature]
+      additionalProperties: false
+      properties:
+        catalog_version: {type: integer, enum: [1]}
+        store_id: {type: string}
+        generated_at: {type: string, example: '2026-12-27T01:02:03Z'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/CatalogItem'}
+        signature:
+          type: string
+          description: base64 Ed25519 over canonical JSON with signature omitted
+    AppVersion:
+      type: object
+      required: [version, type, size, sha256, url, min_api, published_at]
+      properties:
+        version: {type: string}
+        type: {type: string}
+        size: {type: integer}
+        sha256: {type: string}
+        url: {type: string, format: uri}
+        min_api: {type: integer}
+        name: {type: string}
+        description: {type: string}
+        icon_url: {type: string, format: uri}
+        published_at: {type: string, format: date-time}
+    Package:
+      type: object
+      required: [app_id, version, type, sha256, size, api_version, architecture, min_api, status, publisher_id, created_at, updated_at, filename, download_url]
+      properties:
+        app_id: {type: string}
+        version: {type: string}
+        type: {type: string}
+        sha256: {type: string}
+        size: {type: integer}
+        api_version: {type: integer}
+        architecture: {type: string}
+        min_api: {type: integer}
+        name: {type: string}
+        description: {type: string}
+        icon_url: {type: string, format: uri}
+        status: {type: string, enum: [draft, published, unpublished]}
+        publisher_id: {type: string}
+        publisher_name: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        published_at: {type: string, format: date-time}
+        filename: {type: string}
+        download_url: {type: string, format: uri}
+    UploadResult:
+      type: object
+      required: [ok, app_id, version, type, sha256, size, status, duplicate, filename, download_url]
+      properties:
+        ok: {type: boolean}
+        app_id: {type: string}
+        version: {type: string}
+        type: {type: string}
+        sha256: {type: string}
+        size: {type: integer}
+        status: {type: string, enum: [draft, published, unpublished]}
+        duplicate: {type: boolean}
+        filename: {type: string}
+        download_url: {type: string, format: uri}
+    StatusResult:
+      type: object
+      required: [ok, app_id, version, status, catalog_url]
+      properties:
+        ok: {type: boolean}
+        app_id: {type: string}
+        version: {type: string}
+        status: {type: string, enum: [draft, published, unpublished]}
+        catalog_url: {type: string, format: uri}
+        generated_at: {type: string}

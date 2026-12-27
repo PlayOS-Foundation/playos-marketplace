@@ -1,0 +1,813 @@
+// Package httpapi implements the hosted PlayOS marketplace HTTP API.
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/auth"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/catalog"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/config"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/gpk"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/keys"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/market"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/storage"
+)
+
+const serviceName = "marketplace"
+
+// Authenticator is the token verification seam (satisfied by auth.Verifier).
+type Authenticator interface {
+	Authenticate(ctx context.Context, token string) (auth.Identity, error)
+}
+
+// Server serves the marketplace API.
+type Server struct {
+	cfg   config.Config
+	repo  market.Repository
+	store *storage.FS
+	auth  Authenticator
+	now   func() time.Time
+
+	mu               sync.Mutex
+	catalogBytes     []byte
+	catalogCreatedAt string
+}
+
+// NewServer wires the API handlers.
+func NewServer(cfg config.Config, repo market.Repository, store *storage.FS, authenticator Authenticator) (*Server, error) {
+	if repo == nil || store == nil || authenticator == nil {
+		return nil, errors.New("repository, storage and authenticator are required")
+	}
+	return &Server{cfg: cfg, repo: repo, store: store, auth: authenticator, now: time.Now}, nil
+}
+
+// SetNow overrides the clock (tests).
+func (s *Server) SetNow(fn func() time.Time) {
+	if fn != nil {
+		s.now = fn
+	}
+}
+
+// Init generates the initial signed catalog from the database.
+func (s *Server) Init(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rebuildCatalogLocked(ctx)
+}
+
+type apiError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *apiError) Error() string { return e.message }
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	_ = enc.Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{
+		"ok":    false,
+		"error": map[string]string{"code": code, "message": message},
+	})
+}
+
+func (s *Server) requireMethod(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+	for _, m := range methods {
+		if r.Method == m {
+			return true
+		}
+	}
+	writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	return false
+}
+
+// ServeHTTP routes the marketplace endpoints.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	switch {
+	case path == "/healthz":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleHealth(w, r)
+	case path == "/api/v1/marketplace/store":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleStore(w, r)
+	case path == "/api/v1/marketplace/catalog.json":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleCatalog(w, r)
+	case strings.HasPrefix(path, "/api/v1/marketplace/apps/"):
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		appID := strings.TrimPrefix(path, "/api/v1/marketplace/apps/")
+		if appID == "" || strings.Contains(appID, "/") {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		s.handleApp(w, r, appID)
+	case path == "/api/v1/marketplace/packages":
+		switch r.Method {
+		case http.MethodPost:
+			s.handleUpload(w, r)
+		case http.MethodGet:
+			s.handlePackagesList(w, r)
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	case strings.HasPrefix(path, "/api/v1/marketplace/packages/"):
+		rest := strings.TrimPrefix(path, "/api/v1/marketplace/packages/")
+		parts := strings.Split(rest, "/")
+		switch len(parts) {
+		case 2:
+			if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+				return
+			}
+			s.handlePackageDetail(w, r, parts[0], parts[1])
+		case 3:
+			if !s.requireMethod(w, r, http.MethodPost) {
+				return
+			}
+			switch parts[2] {
+			case "publish":
+				s.handlePublish(w, r, parts[0], parts[1], true)
+			case "unpublish":
+				s.handlePublish(w, r, parts[0], parts[1], false)
+			default:
+				writeError(w, http.StatusNotFound, "not_found", "not found")
+			}
+		default:
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+		}
+	case strings.HasPrefix(path, "/packages/"):
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		rest := strings.Split(strings.TrimPrefix(path, "/packages/"), "/")
+		if len(rest) != 3 {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		s.handleDownload(w, r, rest[0], rest[1], rest[2])
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.repo.Ping(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "database unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": serviceName})
+}
+
+func (s *Server) catalogURL() string {
+	return s.cfg.PublicBaseURL + "/api/v1/marketplace/catalog.json"
+}
+
+func (s *Server) handleStore(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                     true,
+		"store_id":               s.cfg.StoreID,
+		"name":                   s.cfg.StoreName,
+		"public_key":             keys.PublicKeyBase64(s.cfg.StorePublicKey),
+		"public_key_fingerprint": s.cfg.StoreKeyFingerprint,
+		"catalog_url":            s.catalogURL(),
+		"api_base":               s.cfg.PublicBaseURL + "/api/v1/marketplace",
+		"status":                 "ok",
+	})
+}
+
+func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	if len(s.catalogBytes) == 0 {
+		if err := s.rebuildCatalogLocked(r.Context()); err != nil {
+			s.mu.Unlock()
+			writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
+			return
+		}
+	}
+	body := append([]byte(nil), s.catalogBytes...)
+	s.mu.Unlock()
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func (s *Server) handleApp(w http.ResponseWriter, r *http.Request, appID string) {
+	if !safeID(appID) {
+		writeError(w, http.StatusNotFound, "not_found", "app not found")
+		return
+	}
+	pkgs, err := s.repo.ListPublished(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	versions := make([]map[string]any, 0)
+	for i := range pkgs {
+		p := &pkgs[i]
+		if p.AppID != appID {
+			continue
+		}
+		entry := map[string]any{
+			"version":      p.Version,
+			"type":         p.Type,
+			"size":         p.SizeBytes,
+			"sha256":       p.SHA256,
+			"url":          s.packageURL(p),
+			"min_api":      p.MinAPI,
+			"published_at": publishedAt(p).UTC().Format(time.RFC3339),
+		}
+		if p.Name != "" {
+			entry["name"] = p.Name
+		}
+		if p.Description != "" {
+			entry["description"] = p.Description
+		}
+		if p.IconURL != "" {
+			entry["icon_url"] = p.IconURL
+		}
+		versions = append(versions, entry)
+	}
+	if len(versions) == 0 {
+		writeError(w, http.StatusNotFound, "not_found", "app not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app_id": appID, "versions": versions})
+}
+
+func publishedAt(p *market.Package) time.Time {
+	if p.PublishedAt != nil {
+		return *p.PublishedAt
+	}
+	return p.UpdatedAt
+}
+
+func (s *Server) packageURL(p *market.Package) string {
+	return s.cfg.PublicBaseURL + "/" + p.StoragePath
+}
+
+func (s *Server) packageDTO(p *market.Package) map[string]any {
+	m := map[string]any{
+		"app_id":       p.AppID,
+		"version":      p.Version,
+		"type":         p.Type,
+		"sha256":       p.SHA256,
+		"size":         p.SizeBytes,
+		"api_version":  p.APIVersion,
+		"architecture": p.Architecture,
+		"min_api":      p.MinAPI,
+		"status":       p.Status,
+		"publisher_id": p.PublisherID,
+		"created_at":   p.CreatedAt.UTC().Format(time.RFC3339),
+		"updated_at":   p.UpdatedAt.UTC().Format(time.RFC3339),
+		"filename":     p.AppID + "-" + p.Version + ".gpk",
+		"download_url": s.packageURL(p),
+	}
+	if p.Name != "" {
+		m["name"] = p.Name
+	}
+	if p.Description != "" {
+		m["description"] = p.Description
+	}
+	if p.IconURL != "" {
+		m["icon_url"] = p.IconURL
+	}
+	if p.PublisherName != "" {
+		m["publisher_name"] = p.PublisherName
+	}
+	if p.PublishedAt != nil {
+		m["published_at"] = p.PublishedAt.UTC().Format(time.RFC3339)
+	}
+	return m
+}
+
+func bearer(r *http.Request) string {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if h == "" {
+		return ""
+	}
+	parts := strings.SplitN(h, " ", 2)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(parts[1])
+}
+
+func (s *Server) requireIdentity(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+	tok := bearer(r)
+	if tok == "" {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token")
+		return auth.Identity{}, false
+	}
+	id, err := s.auth.Authenticate(r.Context(), tok)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden_publisher",
+				"publisher role required")
+		case errors.Is(err, auth.ErrUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "token verification unavailable")
+		default:
+			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
+		}
+		return auth.Identity{}, false
+	}
+	return id, true
+}
+
+func (s *Server) handlePackagesList(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	if status != "" && status != market.StatusDraft && status != market.StatusPublished &&
+		status != market.StatusUnpublished {
+		writeError(w, http.StatusBadRequest, "bad_request", "status must be draft, published or unpublished")
+		return
+	}
+	pkgs, err := s.repo.List(r.Context(), id.Subject, id.Admin, status)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	out := make([]map[string]any, 0, len(pkgs))
+	for i := range pkgs {
+		out = append(out, s.packageDTO(&pkgs[i]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "packages": out})
+}
+
+func (s *Server) handlePackageDetail(w http.ResponseWriter, r *http.Request, appID, version string) {
+	p, err := s.repo.Get(r.Context(), appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if p.Status != market.StatusPublished {
+		tok := bearer(r)
+		if tok == "" {
+			writeError(w, http.StatusNotFound, "not_found", "package not found")
+			return
+		}
+		id, aerr := s.auth.Authenticate(r.Context(), tok)
+		if aerr != nil {
+			writeError(w, http.StatusNotFound, "not_found", "package not found")
+			return
+		}
+		if !id.Admin && id.Subject != p.PublisherID {
+			writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "package": s.packageDTO(p)})
+}
+
+func statusForGPK(code string) int {
+	if code == "payload_too_large" {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusUnprocessableEntity
+}
+
+func isTooLarge(err error) bool {
+	if errors.Is(err, storage.ErrTooLarge) {
+		return true
+	}
+	var mbe *http.MaxBytesError
+	return errors.As(err, &mbe)
+}
+
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	ct := r.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || mediaType != "multipart/form-data" {
+		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart/form-data upload")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes+2*1024*1024)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
+		return
+	}
+	tempPath := ""
+	cleanup := func() {
+		if tempPath != "" {
+			_ = os.Remove(tempPath)
+			tempPath = ""
+		}
+	}
+	defer cleanup()
+	found := false
+	for {
+		part, perr := mr.NextPart()
+		if perr == io.EOF {
+			break
+		}
+		if perr != nil {
+			cleanup()
+			if isTooLarge(perr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "upload exceeds size limit")
+			} else {
+				writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
+			}
+			return
+		}
+		if part.FormName() == "file" {
+			if found {
+				_ = part.Close()
+				cleanup()
+				writeError(w, http.StatusBadRequest, "bad_request", "multiple file parts")
+				return
+			}
+			found = true
+			path, _, cerr := s.store.CopyFrom(part, s.cfg.MaxUploadBytes)
+			_ = part.Close()
+			if cerr != nil {
+				cleanup()
+				if isTooLarge(cerr) {
+					writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "upload exceeds size limit")
+				} else {
+					writeError(w, http.StatusInternalServerError, "internal", "upload staging failed")
+				}
+				return
+			}
+			tempPath = path
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 64*1024))
+			_ = part.Close()
+		}
+	}
+	if !found || tempPath == "" {
+		cleanup()
+		writeError(w, http.StatusBadRequest, "bad_request", "missing file part")
+		return
+	}
+
+	res, gerr := gpk.VerifyFile(tempPath, gpk.Options{
+		AllowedPublicKeys:    s.cfg.AllowedPublicKeys,
+		MaxAPIVersion:        s.cfg.MaxAPIVersion,
+		AllowedArchitectures: s.cfg.Architectures,
+		MaxUploadBytes:       s.cfg.MaxUploadBytes,
+	})
+	if gerr != nil {
+		cleanup()
+		writeError(w, statusForGPK(gerr.Code), gerr.Code, gerr.Message)
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx := r.Context()
+	existing, gerr2 := s.repo.Get(ctx, res.Header.AppID, res.Header.Version)
+	if gerr2 == nil {
+		if existing.SHA256 == res.SHA256 {
+			cleanup()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":           true,
+				"app_id":       existing.AppID,
+				"version":      existing.Version,
+				"type":         existing.Type,
+				"sha256":       existing.SHA256,
+				"size":         existing.SizeBytes,
+				"status":       existing.Status,
+				"duplicate":    true,
+				"filename":     existing.AppID + "-" + existing.Version + ".gpk",
+				"download_url": s.packageURL(existing),
+			})
+			return
+		}
+		cleanup()
+		writeError(w, http.StatusConflict, "package_conflict", "a different package already exists for this app_id/version")
+		return
+	} else if !errors.Is(gerr2, market.ErrNotFound) {
+		cleanup()
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+
+	relGpk := fmt.Sprintf("packages/%s/%s/%s-%s.gpk", res.Header.AppID, res.Header.Version, res.Header.AppID, res.Header.Version)
+	if err := s.store.PutFile(relGpk, tempPath); err != nil {
+		cleanup()
+		writeError(w, http.StatusInternalServerError, "internal", "cannot store package")
+		return
+	}
+	tempPath = "" // consumed by rename
+	relIcon := ""
+	iconURL := ""
+	if len(res.IconBytes) > 0 {
+		relIcon = fmt.Sprintf("packages/%s/%s/icon.png", res.Header.AppID, res.Header.Version)
+		if err := s.store.WriteFile(relIcon, res.IconBytes, 0o644); err != nil {
+			_ = s.store.Remove(relGpk)
+			writeError(w, http.StatusInternalServerError, "internal", "cannot store icon")
+			return
+		}
+		iconURL = s.cfg.PublicBaseURL + "/" + relIcon
+	}
+	pkg := &market.Package{
+		AppID:         res.Header.AppID,
+		Version:       res.Header.Version,
+		Type:          res.Header.Type,
+		SHA256:        res.SHA256,
+		SizeBytes:     res.Size,
+		APIVersion:    res.Header.APIVersion,
+		Architecture:  res.Header.Architecture,
+		MinAPI:        res.Header.APIVersion,
+		Name:          res.Manifest.Name,
+		Description:   res.Manifest.Description,
+		IconURL:       iconURL,
+		Manifest:      json.RawMessage(append([]byte(nil), res.ManifestBytes...)),
+		PublisherID:   id.Subject,
+		PublisherName: id.Name,
+		Status:        market.StatusDraft,
+		StoragePath:   relGpk,
+		IconPath:      relIcon,
+	}
+	created, ierr := s.repo.Insert(ctx, pkg)
+	if ierr != nil {
+		_ = s.store.Remove(relGpk)
+		if relIcon != "" {
+			_ = s.store.Remove(relIcon)
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "cannot record package")
+		return
+	}
+	if !created {
+		// A concurrent insert won; compare and respond accordingly.
+		cur, cerr := s.repo.Get(ctx, res.Header.AppID, res.Header.Version)
+		if cerr == nil && cur.SHA256 == res.SHA256 {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":           true,
+				"app_id":       cur.AppID,
+				"version":      cur.Version,
+				"type":         cur.Type,
+				"sha256":       cur.SHA256,
+				"size":         cur.SizeBytes,
+				"status":       cur.Status,
+				"duplicate":    true,
+				"filename":     cur.AppID + "-" + cur.Version + ".gpk",
+				"download_url": s.packageURL(cur),
+			})
+			return
+		}
+		writeError(w, http.StatusConflict, "package_conflict", "a different package already exists for this app_id/version")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":           true,
+		"app_id":       pkg.AppID,
+		"version":      pkg.Version,
+		"type":         pkg.Type,
+		"sha256":       pkg.SHA256,
+		"size":         pkg.SizeBytes,
+		"status":       pkg.Status,
+		"duplicate":    false,
+		"filename":     pkg.AppID + "-" + pkg.Version + ".gpk",
+		"download_url": s.packageURL(pkg),
+	})
+}
+
+func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request, appID, version string, publish bool) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx := r.Context()
+	pkg, err := s.repo.Get(ctx, appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if !id.Admin && id.Subject != pkg.PublisherID {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
+		return
+	}
+	want := market.StatusUnpublished
+	if publish {
+		want = market.StatusPublished
+	}
+	if pkg.Status != want {
+		pkg, err = s.repo.UpdateStatus(ctx, appID, version, want, s.now().UTC())
+		if err != nil {
+			if errors.Is(err, market.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "package not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal", "cannot update package status")
+			return
+		}
+	}
+	if err := s.rebuildCatalogLocked(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
+		return
+	}
+	resp := map[string]any{
+		"ok":           true,
+		"app_id":       pkg.AppID,
+		"version":      pkg.Version,
+		"status":       pkg.Status,
+		"catalog_url":  s.catalogURL(),
+		"generated_at": s.catalogCreatedAt,
+	}
+	if publish {
+		writeJSON(w, http.StatusOK, resp)
+	} else {
+		delete(resp, "generated_at")
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+func (s *Server) rebuildCatalogLocked(ctx context.Context) error {
+	pkgs, err := s.repo.ListPublished(ctx)
+	if err != nil {
+		return err
+	}
+	items := make([]catalog.Item, 0, len(pkgs))
+	for i := range pkgs {
+		p := &pkgs[i]
+		it := catalog.Item{
+			AppID:       p.AppID,
+			Type:        p.Type,
+			Version:     p.Version,
+			Size:        p.SizeBytes,
+			SHA256:      p.SHA256,
+			URL:         s.packageURL(p),
+			MinAPI:      p.MinAPI,
+			Name:        p.Name,
+			Description: p.Description,
+			IconURL:     p.IconURL,
+		}
+		items = append(items, it)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].AppID != items[j].AppID {
+			return items[i].AppID < items[j].AppID
+		}
+		return items[i].Version < items[j].Version
+	})
+	generatedAt := catalog.Timestamp(s.now())
+	body, _, err := catalog.BuildSigned(s.cfg.StoreID, generatedAt, items, s.cfg.StoreKey)
+	if err != nil {
+		return err
+	}
+	s.catalogBytes = body
+	s.catalogCreatedAt = generatedAt
+	return nil
+}
+
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, appID, version, filename string) {
+	if !safeID(appID) || !safeVersion(version) || strings.Contains(filename, "/") ||
+		strings.Contains(filename, "..") {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	pkg, err := s.repo.Get(r.Context(), appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if pkg.Status != market.StatusPublished {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	expectedGpk := pkg.AppID + "-" + pkg.Version + ".gpk"
+	var rel, contentType string
+	switch {
+	case filename == expectedGpk:
+		rel = pkg.StoragePath
+		contentType = "application/octet-stream"
+	case filename == "icon.png" && pkg.IconPath != "":
+		rel = pkg.IconPath
+		contentType = "image/png"
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	f, info, err := s.store.Open(rel)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", contentType)
+	if filename == expectedGpk {
+		w.Header().Set("ETag", `"`+pkg.SHA256+`"`)
+	}
+	http.ServeContent(w, r, filename, info.ModTime(), f)
+}
+
+func safeID(s string) bool {
+	if len(s) == 0 || len(s) >= 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+		if i == 0 && (c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return !strings.Contains(s, "..")
+}
+
+func safeVersion(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	c := s[0]
+	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '.' || c == '_' || c == '+' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// LogRequest wraps a handler with safe request logging (no auth headers).
+func LogRequest(next http.Handler, logger *log.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		if logger != nil {
+			logger.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
+		}
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}

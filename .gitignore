@@ -427,3 +427,8 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# PlayOS marketplace service artifacts
+/data/
+/marketplaced
+*.test

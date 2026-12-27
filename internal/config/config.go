@@ -1,0 +1,150 @@
+// Package config loads and validates marketplaced configuration.
+package config
+
+import (
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/keys"
+)
+
+const DefaultAllowedPubKey = "ac908bc7d69f3a582c2f62c54b231a9ff2b9814983af3355cffc11473e0cc05d"
+
+var storeIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// Config is the service configuration.
+type Config struct {
+	DatabaseURL         string
+	HTTPAddr            string
+	DataDir             string
+	PublicBaseURL       string
+	StoreID             string
+	StoreName           string
+	StoreKey            ed25519.PrivateKey
+	StorePublicKey      ed25519.PublicKey
+	StoreKeyFingerprint string
+	AllowedPublicKeys   []ed25519.PublicKey
+	Issuer              string
+	JWKSURL             string
+	Clients             []string
+	MaxUploadBytes      int64
+	MaxAPIVersion       int
+	Architectures       []string
+}
+
+// Load reads configuration from the process environment.
+func Load() (Config, error) { return LoadFrom(os.Getenv) }
+
+// LoadFrom reads configuration from getenv (used by tests).
+func LoadFrom(getenv func(string) string) (Config, error) {
+	get := func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
+	}
+	cfg := Config{
+		DatabaseURL:   get("DATABASE_URL", ""),
+		HTTPAddr:      get("PLAYOS_HTTP_ADDR", ":8080"),
+		DataDir:       get("PLAYOS_MARKETPLACE_DATA_DIR", "/srv/marketplace"),
+		PublicBaseURL: strings.TrimRight(get("PLAYOS_MARKETPLACE_PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
+		StoreID:       get("PLAYOS_MARKETPLACE_STORE_ID", "official"),
+		StoreName:     get("PLAYOS_MARKETPLACE_STORE_NAME", "PlayOS Store"),
+		Issuer:        strings.TrimRight(get("PLAYOS_MARKETPLACE_ISSUER", "https://auth.playos.dev/realms/playos"), "/"),
+		JWKSURL:       get("PLAYOS_MARKETPLACE_JWKS_URL", "http://keycloak:8080/realms/playos/protocol/openid-connect/certs"),
+		Clients:       splitCSV(get("PLAYOS_MARKETPLACE_CLIENTS", "playos-web,playos-publisher")),
+		MaxAPIVersion: 1,
+		Architectures: splitCSV(get("PLAYOS_MARKETPLACE_ARCHITECTURES", "x86_64")),
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, errors.New("DATABASE_URL is required")
+	}
+	if err := validateURL(cfg.PublicBaseURL, "PLAYOS_MARKETPLACE_PUBLIC_BASE_URL"); err != nil {
+		return Config{}, err
+	}
+	if err := validateURL(cfg.Issuer, "PLAYOS_MARKETPLACE_ISSUER"); err != nil {
+		return Config{}, err
+	}
+	if err := validateURL(cfg.JWKSURL, "PLAYOS_MARKETPLACE_JWKS_URL"); err != nil {
+		return Config{}, err
+	}
+	if !storeIDRe.MatchString(cfg.StoreID) || strings.Contains(cfg.StoreID, "..") {
+		return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_STORE_ID %q", cfg.StoreID)
+	}
+	if len(cfg.Clients) == 0 {
+		return Config{}, errors.New("PLAYOS_MARKETPLACE_CLIENTS must list at least one client")
+	}
+
+	rawKey := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_STORE_KEY"))
+	keyFile := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_STORE_KEY_FILE"))
+	var priv ed25519.PrivateKey
+	var err error
+	switch {
+	case keyFile != "":
+		priv, err = keys.LoadSeedFile(keyFile)
+	case rawKey != "":
+		priv, err = keys.ParseSeed([]byte(rawKey))
+	default:
+		return Config{}, errors.New("PLAYOS_MARKETPLACE_STORE_KEY or PLAYOS_MARKETPLACE_STORE_KEY_FILE is required")
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("store key: %w", err)
+	}
+	cfg.StoreKey = priv
+	cfg.StorePublicKey = priv.Public().(ed25519.PublicKey)
+	cfg.StoreKeyFingerprint = keys.Fingerprint(cfg.StorePublicKey)
+
+	allowed := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS"))
+	if allowed == "" {
+		allowed = DefaultAllowedPubKey
+	}
+	cfg.AllowedPublicKeys, err = keys.ParsePublicKeyList(allowed)
+	if err != nil {
+		return Config{}, fmt.Errorf("PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS: %w", err)
+	}
+
+	if v := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 1 || n > 8*1024*1024*1024 {
+			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES %q", v)
+		}
+		cfg.MaxUploadBytes = n
+	} else {
+		cfg.MaxUploadBytes = 1024 * 1024 * 1024
+	}
+	if v := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_MAX_API_VERSION")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_MAX_API_VERSION %q", v)
+		}
+		cfg.MaxAPIVersion = n
+	}
+	if len(cfg.Architectures) == 0 {
+		return Config{}, errors.New("PLAYOS_MARKETPLACE_ARCHITECTURES must list at least one architecture")
+	}
+	return cfg, nil
+}
+
+func splitCSV(v string) []string {
+	out := make([]string, 0)
+	for _, part := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func validateURL(raw, key string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("%s must be an http(s) URL", key)
+	}
+	return nil
+}
