@@ -7,6 +7,7 @@ on:
       - 'internal/**'
       - 'api/**'
       - 'deploy/**'
+      - 'worker/**'
       - 'Dockerfile'
       - 'go.mod'
       - 'go.sum'
@@ -17,6 +18,7 @@ on:
       - 'internal/**'
       - 'api/**'
       - 'deploy/**'
+      - 'worker/**'
       - 'Dockerfile'
       - 'go.mod'
       - 'go.sum'
@@ -42,3 +44,35 @@ jobs:
         run: go test ./...
       - name: build
         run: go build ./...
+
+  worker-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout playos-runtime
+        uses: actions/checkout@v4
+        with:
+          repository: PlayOS-Foundation/playos-runtime
+          path: playos-runtime
+      - name: Checkout playos-init (canonical IPC framing)
+        uses: actions/checkout@v4
+        with:
+          repository: PlayOS-Foundation/playos-init
+          path: playos-init
+      - name: Install libcurl development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev
+      - name: Build libplayos-verify
+        run: |
+          cmake -S playos-runtime -B playos-runtime/build \
+            -DBUILD_TESTS=OFF \
+            -DPLAYOS_IPC_DIR="$GITHUB_WORKSPACE/playos-init/ipc"
+          cmake --build playos-runtime/build --target playos-verify -j
+      - name: Build and test store worker
+        run: |
+          cmake -S worker -B worker/build \
+            -DPLAYOS_RUNTIME_DIR="$GITHUB_WORKSPACE/playos-runtime" \
+            -DPLAYOS_VERIFY_LIB="$GITHUB_WORKSPACE/playos-runtime/build/libplayos-verify.a"
+          cmake --build worker/build -j
+          ctest --test-dir worker/build --output-on-failure

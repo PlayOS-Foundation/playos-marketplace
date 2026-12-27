@@ -43,6 +43,15 @@ The historical `.play` extension is superseded by **`.gpk`**.
   `github.com/lib/pq` only); `go test ./...`, `go vet ./...`, `go build ./...`;
   CI `.github/workflows/marketplace-verify.yml`; dev stack
   `deploy/docker-compose.dev.yml`.
+- **Device store worker (Sprint 24):** `worker/` is a C99 CMake project building
+  `/usr/bin/playos-store-worker` (one request per process: `refresh-catalog`, `install`,
+  `update`, `uninstall`). It reads `/data/config/stores.json`, fetches/verifies signed
+  catalogs and `.gpk` packages with `libplayos-verify` (playos-runtime) + libcurl, extracts
+  to `.new` / swaps `.old`, writes device-local HMAC entitlements and emits JSON-line
+  events on `PLAYOS_STORE_EVENT_FD`. Build host tests with `cmake -S worker -B worker/build
+  && cmake --build worker/build && ctest --test-dir worker/build` (requires a built
+  `playos-runtime/build/libplayos-verify.a`, or pass `-DPLAYOS_VERIFY_LIB=...`).
+  `PLAYOS_STORE_FAULT_TEST=swap` is a test-only rollback seam.
 - **Publisher tooling:** `playos publish --store <http(s)-url> --token <t>` lives in
   `playos-tools/sdk/py/playos_cli/store.py` (Sprint 117); device store worker/client
   (`playos-store-worker`) and shell Store screens are Sprints 24/119.

@@ -432,3 +432,6 @@ FodyWeavers.xsd
 /data/
 /marketplaced
 *.test
+
+# C store worker build
+worker/build/
