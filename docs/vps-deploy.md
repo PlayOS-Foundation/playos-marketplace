@@ -48,9 +48,15 @@ ext4 mount (source not `/dev/sda1`). Check remount (`umount /srv/marketplace && 
 **before** starting `marketplaced`.
 
 Sizing/cost: 100 GB ≈ ~100 packages at the 1 GiB max or several hundred 50–300 MB games.
-Keep ≥20% free; resize online in the Hetzner console and run
-`resize2fs "$VOL"`. Take a Hetzner volume snapshot before deploys and follow a
-schedule/retention policy (console/API; snapshot storage billed separately).
+Keep ≥20% free; resize online in the Hetzner console and run `resize2fs "$VOL"`.
+
+**Hetzner Cloud Volumes do not support snapshots or backups** (and server snapshots do
+not include attached Volumes). Durability relies on Hetzner's 3-way block replication,
+the Postgres catalog/metadata + `.env` + store-key restic backups, and package blobs
+being re-uploadable by publishers. For stronger protection against volume loss or
+corruption, configure the offsite restic repository (S120) and copy/sync
+`/srv/marketplace/packages` there (restic/Storage Box/S3), or keep a publisher-side
+copy of every `.gpk`; do not claim volume snapshots as a backup.
 
 ## 3. Store signing key (workstation → VPS, seed never printed)
 
@@ -185,9 +191,10 @@ and its download URL 404s. Delete the disposable test player if one was created.
   operator setting). Verify the snapshot contains `playos_marketplace-*.sql`, `env`
   and `store-key.sec`; run `./scripts/restore-drill.sh` and confirm it reports
   `playos_marketplace` tables and restores cleanly.
-- Volume: take a Hetzner volume snapshot before deploys (and define a schedule/retention
-  in the console/API); verify snapshots list and document restore-to-test-volume. Prove
-  a package file can be restored from snapshot or re-downloaded/re-published.
+- Volume: Hetzner Volumes have no snapshots/backups; protect package blobs by syncing
+  `/srv/marketplace/packages` to the offsite restic repository/Storage Box/S3 (or rely on
+  re-upload for alpha) and verify a package can be restored or re-downloaded/re-published.
+  Keep the volume mount/ownership/usage guard and never claim Hetzner volume snapshots.
 - Store key: keep the offline seed copy; verify the restic snapshot includes it.
 - Rollback: check out the previous `playos-cloud`/`playos-marketplace` commits,
   `docker compose build marketplaced && docker compose up -d marketplaced caddy`;
