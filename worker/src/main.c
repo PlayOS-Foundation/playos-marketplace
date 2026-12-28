@@ -15,6 +15,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "http.h"
+#include "icon.h"
 #include "playos-runtime/verify.h"
 
 #include <curl/curl.h>
@@ -37,6 +38,11 @@
 #define WK_LOG_MAX           (256u * 1024u)
 #define WK_PLATFORM_API      1
 #define WK_PATH_MAX          1024
+#define WK_MAX_ICONS         256u
+#define WK_MAX_ICON_BYTES    (2u * 1024u * 1024u)
+#define WK_ICON_BUDGET_MS    30000LL
+#define WK_ICON_CONNECT_TIMEOUT 5L
+#define WK_ICON_TIMEOUT      15L
 
 #if defined(__aarch64__)
 #define WK_ARCH "aarch64"
@@ -588,6 +594,224 @@ static int wk_fetch_catalog(struct worker_ctx *ctx,
     return 0;
 }
 
+/* ── catalog icon cache (Sprint 121) ───────────────────────────────── */
+
+static long long
+wk_monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+}
+
+static int
+wk_icon_store_ok(const char *s)
+{
+    return s && playos_verify_safe_id(s) && strlen(s) <= 63;
+}
+
+static int
+wk_icon_app_ok(const char *s)
+{
+    return s && playos_verify_safe_id(s) && strlen(s) <= 127;
+}
+
+static int
+wk_icon_version_ok(const char *v)
+{
+    size_t n, i;
+    if (!v)
+        return 0;
+    n = strlen(v);
+    if (n == 0 || n > 31 || strstr(v, ".."))
+        return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)v[i];
+        int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                 (c >= '0' && c <= '9') ||
+                 (i > 0 && (c == '.' || c == '_' || c == '+' || c == '-'));
+        if (!ok)
+            return 0;
+    }
+    return 1;
+}
+
+static int
+wk_icon_root(struct worker_ctx *ctx, const char *store_id,
+             char *out, size_t out_sz)
+{
+    char base[WK_PATH_MAX], store_dir[WK_PATH_MAX];
+    if (!wk_icon_store_ok(store_id))
+        return -1;
+    if (wk_join(base, sizeof(base), ctx->data_dir, "stores") != 0 ||
+        wk_join(store_dir, sizeof(store_dir), base, store_id) != 0 ||
+        wk_join(out, out_sz, store_dir, "icons") != 0)
+        return -1;
+    return 0;
+}
+
+static int
+wk_icon_in_catalog(const struct playos_verify_catalog *cat,
+                   const char *app_id, const char *version)
+{
+    size_t i;
+    if (!cat || !app_id || !version)
+        return 0;
+    for (i = 0; i < cat->item_count; i++) {
+        const struct playos_verify_catalog_item *it = &cat->items[i];
+        if (it->icon_url[0] &&
+            strcmp(it->app_id, app_id) == 0 &&
+            strcmp(it->version, version) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void
+wk_icon_prune(struct worker_ctx *ctx, const char *store_id,
+              const struct playos_verify_catalog *cat)
+{
+    char root[WK_PATH_MAX];
+    DIR *d;
+    struct dirent *de;
+
+    if (!ctx || wk_icon_root(ctx, store_id, root, sizeof(root)) != 0)
+        return;
+    d = opendir(root);
+    if (!d)
+        return;
+    while ((de = readdir(d)) != NULL) {
+        char app_dir[WK_PATH_MAX];
+        struct stat st;
+        DIR *ad;
+        struct dirent *fe;
+        int kept = 0;
+
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+            continue;
+        if (!wk_icon_app_ok(de->d_name)) {
+            if (wk_join(app_dir, sizeof(app_dir), root, de->d_name) == 0)
+                wk_rm_rf(app_dir);
+            continue;
+        }
+        if (wk_join(app_dir, sizeof(app_dir), root, de->d_name) != 0)
+            continue;
+        if (lstat(app_dir, &st) != 0)
+            continue;
+        if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
+            unlink(app_dir);
+            continue;
+        }
+        ad = opendir(app_dir);
+        if (!ad)
+            continue;
+        while ((fe = readdir(ad)) != NULL) {
+            char file[WK_PATH_MAX];
+            char version[64];
+            size_t nl;
+            int keep = 0;
+
+            if (strcmp(fe->d_name, ".") == 0 || strcmp(fe->d_name, "..") == 0)
+                continue;
+            if (wk_join(file, sizeof(file), app_dir, fe->d_name) != 0)
+                continue;
+            nl = strlen(fe->d_name);
+            if (nl > 4 && strcmp(fe->d_name + nl - 4, ".png") == 0 &&
+                nl - 4 < sizeof(version)) {
+                memcpy(version, fe->d_name, nl - 4);
+                version[nl - 4] = '\0';
+                if (wk_icon_version_ok(version) &&
+                    wk_icon_in_catalog(cat, de->d_name, version))
+                    keep = 1;
+            }
+            if (keep) {
+                kept++;
+            } else {
+                if (lstat(file, &st) == 0 && S_ISDIR(st.st_mode) &&
+                    !S_ISLNK(st.st_mode))
+                    wk_rm_rf(file);
+                else
+                    unlink(file);
+            }
+        }
+        closedir(ad);
+        if (!kept)
+            rmdir(app_dir);
+    }
+    closedir(d);
+}
+
+static void
+wk_cache_icons(struct worker_ctx *ctx, const struct store_source *store,
+               const struct playos_verify_catalog *cat)
+{
+    long long deadline;
+    size_t i;
+    int cached = 0, failed = 0, skipped = 0;
+
+    if (!ctx || !store || !cat)
+        return;
+    if (!wk_icon_store_ok(store->store_id)) {
+        wk_log(ctx, "icons store= skipped=invalid-store");
+        return;
+    }
+    deadline = wk_monotonic_ms() + WK_ICON_BUDGET_MS;
+    for (i = 0; i < cat->item_count; i++) {
+        const struct playos_verify_catalog_item *it = &cat->items[i];
+        char *raw = NULL;
+        size_t raw_len = 0;
+        char derr[256];
+        char root[WK_PATH_MAX], app_dir[WK_PATH_MAX], path[WK_PATH_MAX];
+        unsigned w = 0, h = 0;
+
+        if (!it->icon_url[0]) {
+            skipped++;
+            continue;
+        }
+        if (!wk_icon_app_ok(it->app_id) || !wk_icon_version_ok(it->version)) {
+            skipped++;
+            continue;
+        }
+        if ((unsigned)(cached + failed) >= WK_MAX_ICONS ||
+            wk_monotonic_ms() >= deadline) {
+            skipped++;
+            continue;
+        }
+        derr[0] = '\0';
+        if (wk_http_get_memory_ex(it->icon_url, ctx->allow_http,
+                                  WK_MAX_ICON_BYTES,
+                                  WK_ICON_CONNECT_TIMEOUT, WK_ICON_TIMEOUT,
+                                  &raw, &raw_len, derr, sizeof(derr)) != 0) {
+            failed++;
+            free(raw);
+            continue;
+        }
+        if (wk_icon_validate((const unsigned char *)raw, raw_len, &w, &h) != 0) {
+            failed++;
+            free(raw);
+            continue;
+        }
+        if (wk_icon_root(ctx, store->store_id, root, sizeof(root)) != 0 ||
+            wk_mkdir_p(root, 0700) != 0 || chmod(root, 0700) != 0 ||
+            wk_join(app_dir, sizeof(app_dir), root, it->app_id) != 0 ||
+            wk_mkdir_p(app_dir, 0700) != 0 || chmod(app_dir, 0700) != 0 ||
+            wk_join(path, sizeof(path), app_dir, it->version) != 0 ||
+            snprintf(path + strlen(path), sizeof(path) - strlen(path),
+                     ".png") <= 0 ||
+            wk_write_atomic(path, raw, raw_len, 0600) != 0) {
+            failed++;
+            free(raw);
+            continue;
+        }
+        free(raw);
+        cached++;
+    }
+    wk_icon_prune(ctx, store->store_id, cat);
+    wk_log(ctx, "icons store=%s cached=%d failed=%d skipped=%d",
+           store->store_id, cached, failed, skipped);
+}
+
 /* ── download progress ─────────────────────────────────────────────── */
 
 struct progress_ctx {
@@ -648,6 +872,7 @@ static int wk_cmd_refresh(struct worker_ctx *ctx, const char *store_id)
     if (wk_fetch_catalog(ctx, &store, &cat, err_code, sizeof(err_code),
                          detail, sizeof(detail)) != 0)
         return wk_fail(ctx, store_id, "", err_code, detail);
+    wk_cache_icons(ctx, &store, &cat);
     playos_verify_catalog_free(&cat);
     return wk_success(ctx, store_id, "");
 }

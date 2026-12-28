@@ -24,6 +24,7 @@ find_package(CURL REQUIRED)
 add_executable(playos-store-worker
     src/main.c
     src/http.c
+    src/icon.c
 )
 target_include_directories(playos-store-worker PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -46,7 +47,7 @@ install(TARGETS playos-store-worker RUNTIME DESTINATION bin)
 option(BUILD_TESTS "Build host tests" ON)
 if(BUILD_TESTS)
     enable_testing()
-    add_executable(test-worker tests/test_worker.c)
+    add_executable(test-worker tests/test_worker.c src/icon.c)
     target_include_directories(test-worker PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${PLAYOS_VERIFY_INCLUDE_DIR}

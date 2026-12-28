@@ -36,7 +36,8 @@ static int url_allowed(const char *url, int allow_http, char *err,
     return -1;
 }
 
-static void configure_curl(CURL *curl, const char *url, long timeout)
+static void configure_curl(CURL *curl, const char *url,
+                           long connect_timeout, long timeout)
 {
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -48,7 +49,7 @@ static void configure_curl(CURL *curl, const char *url, long timeout)
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
 #endif
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, WK_CONNECT_TIMEOUT);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, connect_timeout);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, WK_LOW_SPEED_LIMIT);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, WK_LOW_SPEED_TIME);
@@ -91,9 +92,10 @@ static size_t mem_write_cb(char *ptr, size_t size, size_t nmemb, void *uc)
     return n;
 }
 
-int wk_http_get_memory(const char *url, int allow_http, size_t max_bytes,
-                       char **out, size_t *out_len,
-                       char *err, size_t err_size)
+int wk_http_get_memory_ex(const char *url, int allow_http, size_t max_bytes,
+                          long connect_timeout, long timeout,
+                          char **out, size_t *out_len,
+                          char *err, size_t err_size)
 {
     CURL *curl;
     CURLcode rc;
@@ -122,7 +124,7 @@ int wk_http_get_memory(const char *url, int allow_http, size_t max_bytes,
         snprintf(err, err_size, "curl init failed");
         return -1;
     }
-    configure_curl(curl, url, WK_CATALOG_TIMEOUT);
+    configure_curl(curl, url, connect_timeout, timeout);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, mem_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, detail);
@@ -140,6 +142,15 @@ int wk_http_get_memory(const char *url, int allow_http, size_t max_bytes,
     *out = sink.buf;
     *out_len = sink.len;
     return 0;
+}
+
+int wk_http_get_memory(const char *url, int allow_http, size_t max_bytes,
+                       char **out, size_t *out_len,
+                       char *err, size_t err_size)
+{
+    return wk_http_get_memory_ex(url, allow_http, max_bytes,
+                                 WK_CONNECT_TIMEOUT, WK_CATALOG_TIMEOUT,
+                                 out, out_len, err, err_size);
 }
 
 struct file_sink {
@@ -237,7 +248,7 @@ int wk_http_download(const char *url, int allow_http, const char *dest,
         snprintf(err, err_size, "curl init failed");
         return -1;
     }
-    configure_curl(curl, url, WK_DOWNLOAD_TIMEOUT);
+    configure_curl(curl, url, WK_CONNECT_TIMEOUT, WK_DOWNLOAD_TIMEOUT);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, file_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, detail);

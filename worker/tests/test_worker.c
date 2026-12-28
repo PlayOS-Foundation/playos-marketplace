@@ -20,6 +20,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "icon.h"
+
 #ifndef PLAYOS_WORKER_BIN
 #define PLAYOS_WORKER_BIN "playos-store-worker"
 #endif
@@ -378,6 +380,72 @@ static void test_refresh(void)
     CHECK(file_exists(path), "worker log written");
 }
 
+static void test_icons(void)
+{
+    char *args[] = {"refresh-catalog", "icon-store", NULL};
+    char ev[32768];
+    char path[800], buf[16384], cmd[1600];
+    struct stat st;
+    int rc;
+
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s/stores/icon-store/icons/com.example.stale' "
+             "'%s/stores/icon-store/icons/com.example.icon-png'", g_data, g_data);
+    if (system(cmd) != 0)
+        fprintf(stderr, "mkdir stale icon cache failed\n");
+    snprintf(path, sizeof(path), "%s/stores/icon-store/icons/com.example.stale/9.9.9.png",
+             g_data);
+    {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd >= 0) { (void)write(fd, "stale", 5); close(fd); }
+    }
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-png/0.9.0.png", g_data);
+    {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd >= 0) { (void)write(fd, "stale", 5); close(fd); }
+    }
+
+    set_catalog("catalog-icons.json");
+    rc = run_worker(1, NULL, args, ev, sizeof(ev));
+    CHECK(rc == 0, "icon refresh ok");
+    CHECK(has_event(ev, "catalog_ready"), "icon refresh catalog_ready");
+    CHECK(has_event(ev, "complete") && terminal_ok(ev),
+          "icon refresh terminal complete");
+    CHECK(!has_event(ev, "error"), "icon failures do not emit error");
+
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-png/1.0.0.png", g_data);
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600,
+          "png icon cached 0600");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-jpg/1.0.0.png", g_data);
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600,
+          "jpeg icon cached 0600");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-png", g_data);
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0700,
+          "icon app dir 0700");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-bad/1.0.0.png", g_data);
+    CHECK(!file_exists(path), "malformed icon rejected");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-missing/1.0.0.png", g_data);
+    CHECK(!file_exists(path), "404 icon skipped");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-big/1.0.0.png", g_data);
+    CHECK(!file_exists(path), "oversized-dimension icon rejected");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.stale", g_data);
+    CHECK(!file_exists(path), "stale icon app pruned");
+    snprintf(path, sizeof(path),
+             "%s/stores/icon-store/icons/com.example.icon-png/0.9.0.png", g_data);
+    CHECK(!file_exists(path), "stale icon version pruned");
+    snprintf(path, sizeof(path), "%s/log/store-worker.log", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "icons store=icon-store cached=2 failed=3 skipped=1") != NULL,
+          "icon cache log summary");
+}
+
 static void test_install_update_rollback_uninstall(void)
 {
     char *install_args[] = {"install", "worker-store",
@@ -656,6 +724,14 @@ int main(void)
     fixture_to("badhash.gpk", buf, 0644);
     snprintf(buf, sizeof(buf), "%s/catalog-multi.json", g_www);
     fixture_to("catalog-multi.json", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/icon-valid.png", g_www);
+    fixture_to("icon-valid.png", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/icon-valid.jpg", g_www);
+    fixture_to("icon-valid.jpg", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/icon-bad.png", g_www);
+    fixture_to("icon-bad.png", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/icon-big.png", g_www);
+    fixture_to("icon-big.png", buf, 0644);
 
     if (start_server() != 0) {
         fprintf(stderr, "cannot start test HTTP server on port %d\n",
@@ -664,6 +740,7 @@ int main(void)
     }
 
     test_refresh();
+    test_icons();
     test_install_update_rollback_uninstall();
     test_catalog_errors();
     test_multi_version();
