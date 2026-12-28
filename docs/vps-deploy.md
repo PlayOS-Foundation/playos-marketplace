@@ -33,7 +33,7 @@ mkdir -p /srv/marketplace
 UUID=$(blkid -s UUID -o value "$VOL")
 echo "UUID=$UUID /srv/marketplace ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
 mount /srv/marketplace
-mkdir -p /srv/marketplace/{packages,tmp,backups}
+mkdir -p /srv/marketplace/{packages,deltas,tmp,backups}
 chown -R 65532:65532 /srv/marketplace
 chmod 755 /srv/marketplace
 findmnt -o FSTYPE,LABEL,SOURCE,TARGET /srv/marketplace
@@ -108,7 +108,11 @@ with `no-new-privileges`, `cap_drop: ALL`, read-only rootfs + `/tmp` tmpfs, 512m
 256-pid limits, log rotation and healthcheck `/healthz`. Migrations run automatically at
 startup. Caddy adds the `{$MARKETPLACE_DOMAIN:store.playos.dev}` site block importing
 `(playos_security_headers)` and routing `/api/v1/marketplace/*`, `/packages/*`,
-`/healthz` to `marketplaced:8080`; all other paths 404. `auth.playos.dev` is unchanged.
+`/deltas/*`, `/healthz` to `marketplaced:8080`; all other paths 404. Migration 0002
+creates `package_deltas` automatically; keep `/srv/marketplace/deltas` owned by
+65532:65532 and configured with the same backup/retention policy as packages
+(`PLAYOS_MARKETPLACE_DELTA_MAX_BASES`, default 3; unpublishing removes deltas from
+the signed index). `auth.playos.dev` is unchanged.
 
 Required env (set on VPS in `.env`, placeholders in `.env.example`):
 `PLAYOS_MARKETPLACE_DB_PASSWORD`; optional overrides `MARKETPLACE_DOMAIN`,
@@ -120,7 +124,7 @@ Required env (set on VPS in `.env`, placeholders in `.env.example`):
 `PLAYOS_MARKETPLACE_ISSUER`, `PLAYOS_MARKETPLACE_JWKS_URL`,
 `PLAYOS_MARKETPLACE_CLIENTS`, `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` (1 GiB),
 `PLAYOS_MARKETPLACE_ARCHITECTURES` (`x86_64`; PlayOS targets x86_64 even though the
-VPS is arm64). Keycloak is already applied — do not run `apply-realm.sh` or recreate
+VPS is arm64), `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` (default `3`). Keycloak is already applied — do not run `apply-realm.sh` or recreate
 `playos-publisher`; verify `./scripts/apply-secrets.sh` idempotently if needed and keep
 `./scripts/check-drift.sh` clean.
 
@@ -203,7 +207,7 @@ and its download URL 404s. Delete the disposable test player if one was created.
 
 ## 8. Operations notes
 
-- `playos-store` package accounting: `du -sh /srv/marketplace/packages`; keep <80% full.
+- `playos-store` package accounting: `du -sh /srv/marketplace/packages /srv/marketplace/deltas`; keep <80% full. Retained deltas are capped per target by `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` and pruned on upload/unpublish; publish smoke should also check `GET /api/v1/marketplace/deltas.json` (or `deltas.json` absence before any deltas).
 - Unpublish/retention/GC: unpublishing removes the item from the public catalog and
   download route but leaves the blob/DB row for republish; delete unreferenced blobs
   only through an explicit operator retention procedure after a backup.

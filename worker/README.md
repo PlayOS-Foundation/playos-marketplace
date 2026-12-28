@@ -21,8 +21,18 @@ playos-store-worker [--data-dir DIR] [--allow-http] <command> [args]
 - Emits line-delimited JSON events on the inherited fd in `PLAYOS_STORE_EVENT_FD`:
   `catalog_ready`, `download_progress`, `install_progress`, `complete`, `error`
   (terminal `complete`/`error` always; exit 0 on success).
-- Test-only seam: `PLAYOS_STORE_FAULT_TEST=swap` simulates a swap failure to exercise
-  rollback in host tests.
+- Delta updates (Sprint 132): `update` first fetches the store-signed sibling
+  `deltas.json` (replace trailing `/catalog.json` with `/deltas.json`; missing/404/
+  invalid is non-fatal). It matches the installed version manifest and entitlement
+  `package_sha256` to a delta entry for the selected catalog item, downloads/applies
+  the `.gpd` into `<data>/games/<app>.new` with `libplayos-verify` (base validation,
+  target hashes/Merkle/manifest), atomically swaps and records the target package sha.
+  Any delta/index/download/base/apply/space failure transparently falls back to the
+  full `.gpk` update path; logs distinguish `update delta ...` from `update full ...`.
+- Test-only seams: `PLAYOS_STORE_FAULT_TEST=swap` simulates a swap failure to exercise
+  rollback; `PLAYOS_STORE_FAULT_TEST=delta` forces a delta-stage failure to exercise
+  full-package fallback (host tests use delta-store fixtures with a 200 KiB package
+  and a small `.gpd`).
 
 ## Build/test
 

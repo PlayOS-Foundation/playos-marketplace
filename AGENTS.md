@@ -55,6 +55,14 @@ The historical `.play` extension is superseded by **`.gpk`**.
 - **Publisher tooling:** `playos publish --store <http(s)-url> --token <t>` lives in
   `playos-tools/sdk/py/playos_cli/store.py` (Sprint 117); device store worker/client
   (`playos-store-worker`) and shell Store screens are Sprints 24/119.
+- **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
+  builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
+  uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`
+  metadata (migration 0002); `GET /api/v1/marketplace/deltas.json` serves the
+  store-key-signed index; `GET /deltas/...` serves Range/ETag downloads; retention
+  `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` (default 3). Worker `update` uses a matching
+  delta and transparently falls back to the full `.gpk`; `PLAYOS_STORE_FAULT_TEST=delta`
+  forces fallback in tests. `catalog-v1`/GPK1 stay unchanged.
 - **VPS storage/deployment:** Sprint 118 (`playos-cloud` identity compose/Caddy + dedicated
   Hetzner volume at `/srv/marketplace`, `store.playos.dev`); `marketplaced` uses
   `PLAYOS_MARKETPLACE_STORE_KEY[_FILE]` and `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS`.

@@ -21,6 +21,7 @@ import (
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/auth"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/catalog"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/config"
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/delta"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/gpk"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/keys"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/market"
@@ -45,6 +46,8 @@ type Server struct {
 	mu               sync.Mutex
 	catalogBytes     []byte
 	catalogCreatedAt string
+	deltasBytes      []byte
+	deltasCreatedAt  string
 }
 
 // NewServer wires the API handlers.
@@ -66,7 +69,10 @@ func (s *Server) SetNow(fn func() time.Time) {
 func (s *Server) Init(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.rebuildCatalogLocked(ctx)
+	if err := s.rebuildCatalogLocked(ctx); err != nil {
+		return err
+	}
+	return s.rebuildDeltasLocked(ctx)
 }
 
 type apiError struct {
@@ -120,6 +126,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleCatalog(w, r)
+	case path == "/api/v1/marketplace/deltas.json":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleDeltasIndex(w, r)
 	case strings.HasPrefix(path, "/api/v1/marketplace/apps/"):
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -157,6 +168,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.handlePublish(w, r, parts[0], parts[1], true)
 			case "unpublish":
 				s.handlePublish(w, r, parts[0], parts[1], false)
+			case "deltas":
+				s.handleDeltaUpload(w, r, parts[0], parts[1])
 			default:
 				writeError(w, http.StatusNotFound, "not_found", "not found")
 			}
@@ -173,6 +186,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleDownload(w, r, rest[0], rest[1], rest[2])
+	case strings.HasPrefix(path, "/deltas/"):
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		rest := strings.Split(strings.TrimPrefix(path, "/deltas/"), "/")
+		if len(rest) != 4 {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		s.handleDeltaDownload(w, r, rest[0], rest[1], rest[2], rest[3])
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	}
@@ -375,6 +398,341 @@ func (s *Server) handlePackagesList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, s.packageDTO(&pkgs[i]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "packages": out})
+}
+
+func (s *Server) deltasURL() string {
+	return s.cfg.PublicBaseURL + "/api/v1/marketplace/deltas.json"
+}
+
+func (s *Server) deltaMaxBases() int {
+	if s.cfg.DeltaMaxBases > 0 {
+		return s.cfg.DeltaMaxBases
+	}
+	return 3
+}
+
+func (s *Server) handleDeltasIndex(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	if len(s.deltasBytes) == 0 {
+		if err := s.rebuildDeltasLocked(r.Context()); err != nil {
+			s.mu.Unlock()
+			writeError(w, http.StatusInternalServerError, "internal", "delta index generation failed")
+			return
+		}
+	}
+	body := append([]byte(nil), s.deltasBytes...)
+	s.mu.Unlock()
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func (s *Server) rebuildDeltasLocked(ctx context.Context) error {
+	allPkgs, err := s.repo.List(ctx, "", true, "")
+	if err != nil {
+		return err
+	}
+	pkgByKey := make(map[string]*market.Package, len(allPkgs))
+	for i := range allPkgs {
+		p := &allPkgs[i]
+		pkgByKey[p.AppID+"\x00"+p.Version] = p
+	}
+	rows, err := s.repo.ListDeltas(ctx)
+	if err != nil {
+		return err
+	}
+	items := make([]delta.IndexItem, 0, len(rows))
+	for _, d := range rows {
+		tgt := pkgByKey[d.AppID+"\x00"+d.ToVersion]
+		if tgt == nil || tgt.Status != market.StatusPublished || tgt.SHA256 != d.ToSHA256 {
+			continue
+		}
+		base := pkgByKey[d.AppID+"\x00"+d.FromVersion]
+		if base == nil || base.SHA256 != d.FromSHA256 {
+			continue
+		}
+		format := d.Format
+		if format == "" {
+			format = "gpd-1"
+		}
+		items = append(items, delta.IndexItem{
+			AppID:       d.AppID,
+			FromVersion: d.FromVersion,
+			FromSHA256:  d.FromSHA256,
+			ToVersion:   d.ToVersion,
+			ToSHA256:    d.ToSHA256,
+			Format:      format,
+			Size:        d.SizeBytes,
+			SHA256:      d.SHA256,
+			URL:         s.cfg.PublicBaseURL + "/" + d.StoragePath,
+		})
+	}
+	generatedAt := catalog.Timestamp(s.now())
+	body, err := delta.BuildSigned(s.cfg.StoreID, generatedAt, items, s.cfg.StoreKey)
+	if err != nil {
+		return err
+	}
+	s.deltasBytes = body
+	s.deltasCreatedAt = generatedAt
+	return nil
+}
+
+func (s *Server) handleDeltaUpload(w http.ResponseWriter, r *http.Request, appID, version string) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	ct := r.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || mediaType != "multipart/form-data" {
+		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart/form-data upload")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes+2*1024*1024)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
+		return
+	}
+	tempPath := ""
+	cleanup := func() {
+		if tempPath != "" {
+			_ = os.Remove(tempPath)
+			tempPath = ""
+		}
+	}
+	defer cleanup()
+	found := false
+	for {
+		part, perr := mr.NextPart()
+		if perr == io.EOF {
+			break
+		}
+		if perr != nil {
+			cleanup()
+			if isTooLarge(perr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "delta_too_large", "delta upload exceeds size limit")
+			} else {
+				writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
+			}
+			return
+		}
+		if part.FormName() == "file" {
+			if found {
+				_ = part.Close()
+				cleanup()
+				writeError(w, http.StatusBadRequest, "bad_request", "multiple file parts")
+				return
+			}
+			found = true
+			path, _, cerr := s.store.CopyFrom(part, s.cfg.MaxUploadBytes)
+			_ = part.Close()
+			if cerr != nil {
+				cleanup()
+				if isTooLarge(cerr) {
+					writeError(w, http.StatusRequestEntityTooLarge, "delta_too_large", "delta upload exceeds size limit")
+				} else {
+					writeError(w, http.StatusInternalServerError, "internal", "upload staging failed")
+				}
+				return
+			}
+			tempPath = path
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 64*1024))
+			_ = part.Close()
+		}
+	}
+	if !found || tempPath == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "missing file part")
+		return
+	}
+	res, derr := delta.VerifyFile(tempPath, delta.Options{
+		AllowedPublicKeys:    s.cfg.AllowedPublicKeys,
+		MaxAPIVersion:        s.cfg.MaxAPIVersion,
+		AllowedArchitectures: s.cfg.Architectures,
+		MaxUploadBytes:       s.cfg.MaxUploadBytes,
+	})
+	if derr != nil {
+		status := http.StatusUnprocessableEntity
+		if derr.Code == "delta_too_large" {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeError(w, status, derr.Code, derr.Message)
+		return
+	}
+	if appID != res.Header.AppID || version != res.Header.TargetVersion {
+		writeError(w, http.StatusUnprocessableEntity, "delta_target_mismatch", "delta target does not match package route")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx := r.Context()
+	tgt, err := s.repo.Get(ctx, appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "target package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if !id.Admin && id.Subject != tgt.PublisherID {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
+		return
+	}
+	if tgt.SHA256 != res.Header.TargetSHA256 {
+		writeError(w, http.StatusUnprocessableEntity, "delta_target_mismatch", "delta target sha256 does not match stored package")
+		return
+	}
+	base, err := s.repo.Get(ctx, appID, res.Header.BaseVersion)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusUnprocessableEntity, "delta_base_missing", "base package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if base.SHA256 != res.Header.BaseSHA256 {
+		writeError(w, http.StatusUnprocessableEntity, "delta_base_missing", "delta base sha256 does not match stored package")
+		return
+	}
+	if f, _, oerr := s.store.Open(base.StoragePath); oerr != nil {
+		writeError(w, http.StatusUnprocessableEntity, "delta_base_missing", "base package blob missing")
+		return
+	} else {
+		_ = f.Close()
+	}
+	if existing, gerr := s.repo.GetDelta(ctx, appID, res.Header.BaseVersion, res.Header.TargetVersion); gerr == nil {
+		cleanup()
+		if existing.SHA256 == res.SHA256 {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true, "app_id": existing.AppID,
+				"from_version": existing.FromVersion,
+				"to_version":   existing.ToVersion,
+				"format":       existing.Format, "sha256": existing.SHA256,
+				"size": existing.SizeBytes, "status": "stored", "duplicate": true,
+				"download_url": s.deltaDownloadURL(existing),
+			})
+			return
+		}
+		writeError(w, http.StatusConflict, "delta_conflict", "a different delta already exists for this base/target")
+		return
+	} else if !errors.Is(gerr, market.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	rel := fmt.Sprintf("deltas/%s/%s/%s/%s-%s-to-%s.gpd", appID,
+		res.Header.BaseVersion, res.Header.TargetVersion,
+		appID, res.Header.BaseVersion, res.Header.TargetVersion)
+	if err := s.store.PutFile(rel, tempPath); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot store delta")
+		return
+	}
+	tempPath = ""
+	d := &market.Delta{
+		AppID: appID, FromVersion: res.Header.BaseVersion,
+		FromSHA256: res.Header.BaseSHA256,
+		ToVersion:  res.Header.TargetVersion,
+		ToSHA256:   res.Header.TargetSHA256,
+		Format:     "gpd-1", SizeBytes: res.Size, SHA256: res.SHA256,
+		StoragePath: rel,
+	}
+	created, ierr := s.repo.InsertDelta(ctx, d)
+	if ierr != nil || !created {
+		_ = s.store.Remove(rel)
+		if ierr != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "cannot record delta")
+			return
+		}
+		writeError(w, http.StatusConflict, "delta_conflict", "delta already exists")
+		return
+	}
+	// Prune retained base versions for this target (keep newest configured count).
+	if rows, lerr := s.repo.ListDeltas(ctx); lerr == nil {
+		var same []market.Delta
+		for _, row := range rows {
+			if row.AppID == appID && row.ToVersion == version {
+				same = append(same, row)
+			}
+		}
+		if len(same) > s.deltaMaxBases() {
+			sort.Slice(same, func(i, j int) bool { return same[i].CreatedAt.Before(same[j].CreatedAt) })
+			for _, old := range same[:len(same)-s.deltaMaxBases()] {
+				if old.FromVersion == d.FromVersion {
+					continue
+				}
+				_ = s.repo.DeleteDelta(ctx, old.AppID, old.FromVersion, old.ToVersion)
+				_ = s.store.Remove(old.StoragePath)
+			}
+		}
+	}
+	if err := s.rebuildDeltasLocked(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "delta index generation failed")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok": true, "app_id": d.AppID, "from_version": d.FromVersion,
+		"to_version": d.ToVersion, "format": d.Format,
+		"sha256": d.SHA256, "size": d.SizeBytes, "status": "stored",
+		"duplicate": false, "download_url": s.deltaDownloadURL(d),
+	})
+}
+
+func (s *Server) deltaDownloadURL(d *market.Delta) string {
+	return fmt.Sprintf("%s/deltas/%s/%s/%s/%s-%s-to-%s.gpd",
+		s.cfg.PublicBaseURL, d.AppID, d.FromVersion, d.ToVersion,
+		d.AppID, d.FromVersion, d.ToVersion)
+}
+
+func (s *Server) handleDeltaDownload(w http.ResponseWriter, r *http.Request, appID, fromVersion, toVersion, filename string) {
+	if !safeID(appID) || !safeVersion(fromVersion) || !safeVersion(toVersion) ||
+		strings.Contains(filename, "/") || strings.Contains(filename, "..") {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	expected := fmt.Sprintf("%s-%s-to-%s.gpd", appID, fromVersion, toVersion)
+	if filename != expected {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	d, err := s.repo.GetDelta(r.Context(), appID, fromVersion, toVersion)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	tgt, err := s.repo.Get(r.Context(), appID, toVersion)
+	if errors.Is(err, market.ErrNotFound) || (err == nil && tgt.Status != market.StatusPublished) {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	f, info, err := s.store.Open(d.StoragePath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("ETag", `"`+d.SHA256+`"`)
+	http.ServeContent(w, r, filename, info.ModTime(), f)
 }
 
 func (s *Server) handlePackageDetail(w http.ResponseWriter, r *http.Request, appID, version string) {
@@ -653,6 +1011,10 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request, appID, ve
 	}
 	if err := s.rebuildCatalogLocked(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
+		return
+	}
+	if err := s.rebuildDeltasLocked(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "delta index generation failed")
 		return
 	}
 	resp := map[string]any{

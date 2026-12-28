@@ -943,6 +943,276 @@ static int wk_version_cmp(const char *a, const char *b)
     return 0;
 }
 
+
+/* ── Sprint 132: delta update support ─────────────────────────────── */
+
+static int wk_deltas_url(const char *catalog_url, char *out, size_t out_sz)
+{
+    static const char suffix[] = "/catalog.json";
+    size_t len, slen;
+    if (!catalog_url || !out || out_sz == 0)
+        return -1;
+    len = strlen(catalog_url);
+    slen = strlen(suffix);
+    if (len <= slen || strcmp(catalog_url + len - slen, suffix) != 0)
+        return -1;
+    if (snprintf(out, out_sz, "%.*s/deltas.json", (int)(len - slen),
+                 catalog_url) >= (int)out_sz)
+        return -1;
+    return 0;
+}
+
+static int wk_read_installed_version(struct worker_ctx *ctx,
+                                     const char *app_id,
+                                     char *out, size_t out_sz)
+{
+    char path[WK_PATH_MAX];
+    char *raw = NULL;
+    size_t len = 0;
+    struct playos_verify_json *dom = NULL;
+    char jerr[128];
+    const struct playos_verify_json *v;
+    int rc = -1;
+
+    if (out && out_sz)
+        out[0] = '\0';
+    if (snprintf(path, sizeof(path), "%s/games/%s/manifest.json",
+                 ctx->data_dir, app_id) >= (int)sizeof(path))
+        return -1;
+    if (wk_read_file(path, PLAYOS_VERIFY_MANIFEST_MAX, &raw, &len) != 0)
+        return -1;
+    if (playos_verify_json_parse(raw, len, &dom, jerr, sizeof(jerr)) != 0)
+        goto out;
+    v = dom ? playos_verify_json_get(dom, "version") : NULL;
+    if (!v || v->type != PLAYOS_VERIFY_JSON_STRING || !v->string[0] ||
+        strlen(v->string) >= out_sz)
+        goto out;
+    snprintf(out, out_sz, "%s", v->string);
+    rc = 0;
+out:
+    free(raw);
+    playos_verify_json_free(dom);
+    return rc;
+}
+
+/* Returns 1 when the delta update completed and was recorded, 0 to fall back
+ * to the full .gpk update path. All failures are non-fatal for the caller. */
+static int wk_try_delta_update(struct worker_ctx *ctx,
+                               const struct store_source *store,
+                               const struct playos_verify_catalog_item *item,
+                               const char *store_id, const char *app_id,
+                               const char *installed_version,
+                               const char *installed_sha,
+                               const unsigned char platform_key[32],
+                               const unsigned char entkey[32],
+                               char *detail, size_t detail_size)
+{
+    char durl[PLAYOS_VERIFY_URL_MAX];
+    char *raw = NULL;
+    size_t raw_len = 0;
+    struct playos_verify_delta_index idx;
+    const struct playos_verify_delta_index_item *match = NULL;
+    struct playos_verify_delta dinfo;
+    char derr[256], verr[64], vdetail[256];
+    char delta_path[WK_PATH_MAX] = {0}, tmp[WK_PATH_MAX];
+    char downloads[WK_PATH_MAX], games_root[WK_PATH_MAX];
+    char game_dir[WK_PATH_MAX], new_dir[WK_PATH_MAX] = {0}, old_dir[WK_PATH_MAX];
+    char filename[256];
+    uint64_t avail = 0;
+    struct progress_ctx pc;
+    size_t i;
+    int rc = 0;
+    const char *fault;
+
+    memset(&idx, 0, sizeof(idx));
+    memset(&dinfo, 0, sizeof(dinfo));
+    (void)detail;
+    (void)detail_size;
+    if (!installed_version || !installed_version[0] ||
+        !installed_sha || !installed_sha[0])
+        return 0;
+    if (wk_deltas_url(store->catalog_url, durl, sizeof(durl)) != 0)
+        return 0;
+    if (wk_http_get_memory(durl, ctx->allow_http, PLAYOS_VERIFY_CATALOG_MAX,
+                           &raw, &raw_len, derr, sizeof(derr)) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=index_unavailable",
+               app_id, store_id);
+        return 0;
+    }
+    if (playos_verify_deltas_index(raw, raw_len, store->public_key,
+                                   store->store_id, &idx, verr, sizeof(verr),
+                                   vdetail, sizeof(vdetail)) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=invalid_index (%s)",
+               app_id, store_id, verr);
+        free(raw);
+        return 0;
+    }
+    free(raw);
+    raw = NULL;
+    for (i = 0; i < idx.item_count; i++) {
+        const struct playos_verify_delta_index_item *it = &idx.items[i];
+        if (strcmp(it->app_id, app_id) != 0)
+            continue;
+        if (strcmp(it->from_version, installed_version) != 0)
+            continue;
+        if (strcmp(it->from_sha256, installed_sha) != 0)
+            continue;
+        if (strcmp(it->to_version, item->version) != 0)
+            continue;
+        if (strcmp(it->to_sha256, item->sha256) != 0)
+            continue;
+        if (strcmp(it->format, "gpd-1") != 0)
+            continue;
+        match = it;
+        break;
+    }
+    if (!match) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=no_matching_delta",
+               app_id, store_id);
+        goto out;
+    }
+    if (match->size >= item->size || match->size > WK_MAX_PACKAGE_BYTES) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=not_smaller",
+               app_id, store_id);
+        goto out;
+    }
+    if (wk_join(downloads, sizeof(downloads), ctx->data_dir, "downloads") != 0 ||
+        wk_mkdir_p(downloads, 0755) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=downloads_dir",
+               app_id, store_id);
+        goto out;
+    }
+    if (snprintf(filename, sizeof(filename), "%s-%s-to-%s.gpd", app_id,
+                 installed_version, item->version) >= (int)sizeof(filename))
+        goto out;
+    if (wk_join(delta_path, sizeof(delta_path), downloads, filename) != 0 ||
+        snprintf(tmp, sizeof(tmp), "%s.tmp", delta_path) < 0)
+        goto out;
+    if (wk_free_space(ctx->data_dir, &avail) != 0 ||
+        avail < WK_FREE_MARGIN || match->size > avail - WK_FREE_MARGIN) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=insufficient_space",
+               app_id, store_id);
+        goto out;
+    }
+    memset(&pc, 0, sizeof(pc));
+    pc.ctx = ctx; pc.store_id = store_id; pc.app_id = app_id;
+    derr[0] = '\0';
+    if (wk_http_download(match->url, ctx->allow_http, tmp, match->size,
+                         WK_MAX_PACKAGE_BYTES, download_progress_cb, &pc,
+                         derr, sizeof(derr)) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=download_failed (%s)",
+               app_id, store_id, derr);
+        unlink(tmp);
+        goto out;
+    }
+    if (rename(tmp, delta_path) != 0) {
+        unlink(tmp);
+        goto out;
+    }
+    verr[0] = vdetail[0] = '\0';
+    if (playos_verify_delta(delta_path, platform_key, WK_PLATFORM_API,
+                            WK_ARCH, &dinfo, verr, sizeof(verr),
+                            vdetail, sizeof(vdetail)) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=verify_failed (%s)",
+               app_id, store_id, verr);
+        goto cleanup_delta;
+    }
+    if (strcmp(dinfo.app_id, app_id) != 0 ||
+        strcmp(dinfo.from_version, installed_version) != 0 ||
+        strcmp(dinfo.to_version, item->version) != 0 ||
+        strcmp(dinfo.to_sha256, item->sha256) != 0 ||
+        strcmp(dinfo.from_sha256, installed_sha) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=identity_mismatch",
+               app_id, store_id);
+        goto cleanup_delta;
+    }
+    if (wk_free_space(ctx->data_dir, &avail) != 0 ||
+        avail < WK_FREE_MARGIN ||
+        dinfo.payload_size > avail - WK_FREE_MARGIN ||
+        match->size > avail - WK_FREE_MARGIN - dinfo.payload_size) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=insufficient_space",
+               app_id, store_id);
+        goto cleanup_delta;
+    }
+    fault = getenv("PLAYOS_STORE_FAULT_TEST");
+    if (fault && strcmp(fault, "delta") == 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=simulated_delta_failure",
+               app_id, store_id);
+        goto cleanup_delta;
+    }
+    if (wk_join(games_root, sizeof(games_root), ctx->data_dir, "games") != 0 ||
+        wk_mkdir_p(games_root, 0755) != 0)
+        goto cleanup_delta;
+    snprintf(game_dir, sizeof(game_dir), "%s/games/%s", ctx->data_dir, app_id);
+    snprintf(new_dir, sizeof(new_dir), "%s/games/%s.new", ctx->data_dir, app_id);
+    snprintf(old_dir, sizeof(old_dir), "%s/games/%s.old", ctx->data_dir, app_id);
+    wk_rm_rf(new_dir);
+    wk_emit(ctx, "install_progress", store_id, app_id, 50, "", "");
+    verr[0] = vdetail[0] = '\0';
+    if (playos_verify_delta_apply(delta_path, game_dir, new_dir, platform_key,
+                                  WK_PLATFORM_API, WK_ARCH, app_id,
+                                  installed_version, item->version,
+                                  item->sha256, installed_sha, &dinfo,
+                                  verr, sizeof(verr), vdetail,
+                                  sizeof(vdetail)) != 0) {
+        wk_log(ctx, "delta skip app=%s store=%s reason=apply_failed (%s)",
+               app_id, store_id, verr);
+        wk_rm_rf(new_dir);
+        goto cleanup_delta;
+    }
+    {
+        int old_moved = 0;
+        if (wk_path_exists(game_dir)) {
+            if (wk_rm_rf(old_dir) != 0 ||
+                rename(game_dir, old_dir) != 0) {
+                wk_rm_rf(new_dir);
+                goto cleanup_delta;
+            }
+            old_moved = 1;
+        }
+        if (fault && strcmp(fault, "swap") == 0) {
+            if (old_moved) {
+                rename(old_dir, game_dir);
+                wk_rm_rf(old_dir);
+            }
+            wk_rm_rf(new_dir);
+            goto cleanup_delta;
+        }
+        if (rename(new_dir, game_dir) != 0) {
+            if (old_moved) {
+                rename(old_dir, game_dir);
+                wk_rm_rf(old_dir);
+            }
+            wk_rm_rf(new_dir);
+            goto cleanup_delta;
+        }
+        if (wk_write_entitlement(ctx, app_id, store_id, item->sha256,
+                                 entkey) != 0) {
+            wk_rm_rf(game_dir);
+            if (old_moved) {
+                rename(old_dir, game_dir);
+                wk_rm_rf(old_dir);
+            }
+            goto cleanup_delta;
+        }
+    }
+    unlink(delta_path);
+    wk_emit(ctx, "install_progress", store_id, app_id, 100, "", "");
+    wk_log(ctx, "update delta app=%s store=%s from=%s version=%s",
+           app_id, store_id, installed_version, item->version);
+    rc = 1;
+    goto out;
+
+cleanup_delta:
+    if (delta_path[0])
+        unlink(delta_path);
+    if (new_dir[0])
+        wk_rm_rf(new_dir);
+out:
+    playos_verify_delta_index_free(&idx);
+    return rc;
+}
+
 static int wk_cmd_install_update(struct worker_ctx *ctx,
                                  const char *store_id_arg,
                                  const char *app_id, int is_update)
@@ -957,7 +1227,7 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
     char err_code[64] = {0}, detail[256] = {0};
     char derr[256];
     char verr[64], vdetail[256];
-    char path[WK_PATH_MAX], tmp[WK_PATH_MAX], dir[WK_PATH_MAX];
+    char tmp[WK_PATH_MAX], dir[WK_PATH_MAX];
     char pkg_path[WK_PATH_MAX], game_dir[WK_PATH_MAX];
     char new_dir[WK_PATH_MAX], old_dir[WK_PATH_MAX], ent_path[WK_PATH_MAX];
     char filename[256];
@@ -968,6 +1238,9 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
     int rc;
     int old_moved = 0;
     int game_installed = 0;
+    int installed_ver_ok = 0;
+    char installed_ver[PLAYOS_VERIFY_VERSION_MAX] = {0};
+    char ent_sha[PLAYOS_VERIFY_SHA256_MAX] = {0};
     const char *fault;
 
     memset(&cat, 0, sizeof(cat));
@@ -1007,7 +1280,8 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
                            "entitlement key unavailable");
         }
         if (playos_verify_entitlement_check(ent_raw, ent_len, app_id,
-                                            store_id, entkey, NULL, 0,
+                                            store_id, entkey, ent_sha,
+                                            sizeof(ent_sha),
                                             verr, sizeof(verr),
                                             vdetail, sizeof(vdetail)) != 0) {
             free(ent_raw);
@@ -1015,6 +1289,9 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
                            "entitlement record invalid");
         }
         free(ent_raw);
+        if (wk_read_installed_version(ctx, app_id, installed_ver,
+                                      sizeof(installed_ver)) == 0)
+            installed_ver_ok = 1;
     } else {
         if (!store_id_arg || !playos_verify_safe_id(store_id_arg))
             return wk_fail(ctx, store_id_arg, app_id, "install_failed",
@@ -1062,6 +1339,21 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
         playos_verify_catalog_free(&cat);
         return wk_fail(ctx, store_id, app_id, "insufficient_space",
                        "package exceeds size limit");
+    }
+    if (playos_verify_pubkey_parse(PLAYOS_VERIFY_DEV_PUBKEY_HEX,
+                                   platform_key) != 0) {
+        playos_verify_catalog_free(&cat);
+        return wk_fail(ctx, store_id, app_id, "install_failed",
+                       "platform key unavailable");
+    }
+    if (is_update && installed_ver_ok) {
+        int dr = wk_try_delta_update(ctx, &store, item, store_id, app_id,
+                                     installed_ver, ent_sha, platform_key,
+                                     entkey, detail, sizeof(detail));
+        if (dr == 1) {
+            playos_verify_catalog_free(&cat);
+            return wk_success(ctx, store_id, app_id);
+        }
     }
     if (wk_free_space(ctx->data_dir, &avail) != 0 ||
         avail < WK_FREE_MARGIN || item->size > avail - WK_FREE_MARGIN) {
@@ -1122,13 +1414,6 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
                        "cannot stage package");
     }
 
-    if (playos_verify_pubkey_parse(PLAYOS_VERIFY_DEV_PUBKEY_HEX,
-                                   platform_key) != 0) {
-        unlink(path);
-        playos_verify_catalog_free(&cat);
-        return wk_fail(ctx, store_id, app_id, "install_failed",
-                       "platform key unavailable");
-    }
     memset(&info, 0, sizeof(info));
     verr[0] = vdetail[0] = '\0';
     if (playos_verify_gpk(pkg_path, platform_key, WK_PLATFORM_API, WK_ARCH,
@@ -1253,9 +1538,12 @@ static int wk_cmd_install_update(struct worker_ctx *ctx,
     }
     unlink(pkg_path);
     wk_emit(ctx, "install_progress", store_id, app_id, 100, "", "");
-    wk_log(ctx, "%s app=%s store=%s version=%s",
-           is_update ? "updated" : "installed", app_id, store_id,
-           info.version);
+    if (is_update)
+        wk_log(ctx, "update full app=%s store=%s version=%s",
+               app_id, store_id, info.version);
+    else
+        wk_log(ctx, "installed app=%s store=%s version=%s",
+               app_id, store_id, info.version);
     playos_verify_gpk_free(&info);
     playos_verify_catalog_free(&cat);
     return wk_success(ctx, store_id, app_id);

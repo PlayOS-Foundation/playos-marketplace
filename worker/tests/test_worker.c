@@ -229,6 +229,15 @@ static void set_catalog(const char *fixture)
     fixture_to(fixture, dst, 0644);
 }
 
+static void set_delta_catalog(const char *fixture)
+{
+    char dir[600], dst[600];
+    snprintf(dir, sizeof(dir), "%s/delta", g_www);
+    mkdir(dir, 0755);
+    snprintf(dst, sizeof(dst), "%s/delta/catalog.json", g_www);
+    fixture_to(fixture, dst, 0644);
+}
+
 /* ── worker invocation ─────────────────────────────────────────────── */
 
 static int run_worker(int allow_http, const char *fault,
@@ -674,6 +683,93 @@ static void test_multi_version(void)
     CHECK(rc == 0 && has_event(ev, "complete"), "multi-version uninstall ok");
 }
 
+
+static void test_delta_update(void)
+{
+    char *install_args[] = {"install", "delta-store", "com.playos.s24-delta", NULL};
+    char *update_args[] = {"update", "com.playos.s24-delta", NULL};
+    char *uninstall_args[] = {"uninstall", "com.playos.s24-delta", NULL};
+    char ev[32768];
+    char path[700], buf[32768];
+    int rc;
+    int fd;
+
+    (void)run_worker(1, NULL, uninstall_args, ev, sizeof(ev));
+    set_delta_catalog("delta-catalog-v1.json");
+    rc = run_worker(1, NULL, install_args, ev, sizeof(ev));
+    CHECK(rc == 0, "delta install v1 ok");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-delta/manifest.json", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "\"version\":\"1.0.0\"") != NULL,
+          "delta installed v1 manifest");
+
+    set_delta_catalog("delta-catalog-v2.json");
+    rc = run_worker(1, NULL, update_args, ev, sizeof(ev));
+    CHECK(rc == 0, "delta update ok");
+    CHECK(has_event(ev, "complete") && terminal_ok(ev), "delta update complete");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-delta/manifest.json", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "\"version\":\"1.1.0\"") != NULL,
+          "delta updated manifest v1.1.0");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-delta/bin/game", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL && strstr(buf, "v2") != NULL,
+          "delta updated binary v2");
+    snprintf(path, sizeof(path), "%s/entitlements/com.playos.s24-delta.json", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "\"package_sha256\":\"f859c86dbe13426c7dd3efe9ce598a4979b6239e6a875bf0357115195dcf705d\"") != NULL &&
+              strstr(buf, "\"store_id\":\"delta-store\"") != NULL,
+          "delta updated entitlement");
+    snprintf(path, sizeof(path), "%s/log/store-worker.log", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "update delta app=com.playos.s24-delta store=delta-store from=1.0.0 version=1.1.0") != NULL,
+          "delta update log line");
+    snprintf(path, sizeof(path), "%s/downloads", g_data);
+    CHECK(!dir_has_files(path, ".gpd") && !dir_has_files(path, ".tmp"),
+          "delta download cleaned");
+
+    /* Base mismatch -> transparent full fallback. */
+    (void)run_worker(1, NULL, uninstall_args, ev, sizeof(ev));
+    set_delta_catalog("delta-catalog-v1.json");
+    rc = run_worker(1, NULL, install_args, ev, sizeof(ev));
+    CHECK(rc == 0, "delta fallback reinstall v1");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-delta/bin/game", g_data);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        (void)write(fd, "tampered", 8);
+        close(fd);
+    }
+    set_delta_catalog("delta-catalog-v2.json");
+    rc = run_worker(1, NULL, update_args, ev, sizeof(ev));
+    CHECK(rc == 0, "base mismatch falls back to full");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-delta/manifest.json", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "\"version\":\"1.1.0\"") != NULL,
+          "fallback full updated manifest");
+    snprintf(path, sizeof(path), "%s/log/store-worker.log", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "update full app=com.playos.s24-delta store=delta-store") != NULL,
+          "fallback full log line");
+
+    /* Forced delta failure -> transparent full fallback. */
+    (void)run_worker(1, NULL, uninstall_args, ev, sizeof(ev));
+    set_delta_catalog("delta-catalog-v1.json");
+    rc = run_worker(1, NULL, install_args, ev, sizeof(ev));
+    CHECK(rc == 0, "forced-fallback reinstall v1");
+    set_delta_catalog("delta-catalog-v2.json");
+    rc = run_worker(1, "delta", update_args, ev, sizeof(ev));
+    CHECK(rc == 0, "forced delta failure falls back to full");
+    snprintf(path, sizeof(path), "%s/games/com.playos.s24-delta/manifest.json", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "\"version\":\"1.1.0\"") != NULL,
+          "forced-fallback updated manifest");
+    snprintf(path, sizeof(path), "%s/log/store-worker.log", g_data);
+    CHECK(read_text(path, buf, sizeof(buf)) != NULL &&
+              strstr(buf, "simulated_delta_failure") != NULL &&
+              strstr(buf, "update full app=com.playos.s24-delta store=delta-store") != NULL,
+          "forced fallback log lines");
+    (void)run_worker(1, NULL, uninstall_args, ev, sizeof(ev));
+}
+
 static void test_catalog_errors(void)
 {
     char *args[] = {"refresh-catalog", "worker-store", NULL};
@@ -732,6 +828,19 @@ int main(void)
     fixture_to("icon-bad.png", buf, 0644);
     snprintf(buf, sizeof(buf), "%s/icon-big.png", g_www);
     fixture_to("icon-big.png", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/delta-pkg-v1.gpk", g_www);
+    fixture_to("delta-pkg-v1.gpk", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/delta-pkg-v2.gpk", g_www);
+    fixture_to("delta-pkg-v2.gpk", buf, 0644);
+    snprintf(buf, sizeof(buf), "%s/delta-pkg.gpd", g_www);
+    fixture_to("delta-pkg.gpd", buf, 0644);
+    snprintf(buf, sizeof(buf), "mkdir -p '%s/delta'", g_www);
+    if (system(buf) != 0) {
+        fprintf(stderr, "setup delta dir failed\n");
+        return 1;
+    }
+    snprintf(buf, sizeof(buf), "%s/delta/deltas.json", g_www);
+    fixture_to("delta-deltas.json", buf, 0644);
 
     if (start_server() != 0) {
         fprintf(stderr, "cannot start test HTTP server on port %d\n",
@@ -742,6 +851,7 @@ int main(void)
     test_refresh();
     test_icons();
     test_install_update_rollback_uninstall();
+    test_delta_update();
     test_catalog_errors();
     test_multi_version();
 

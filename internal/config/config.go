@@ -36,6 +36,7 @@ type Config struct {
 	MaxUploadBytes      int64
 	MaxAPIVersion       int
 	Architectures       []string
+	DeltaMaxBases       int
 }
 
 // Load reads configuration from the process environment.
@@ -124,6 +125,15 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_MAX_API_VERSION %q", v)
 		}
 		cfg.MaxAPIVersion = n
+	}
+	if v := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_DELTA_MAX_BASES")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 50 {
+			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_DELTA_MAX_BASES %q", v)
+		}
+		cfg.DeltaMaxBases = n
+	} else {
+		cfg.DeltaMaxBases = 3
 	}
 	if len(cfg.Architectures) == 0 {
 		return Config{}, errors.New("PLAYOS_MARKETPLACE_ARCHITECTURES must list at least one architecture")

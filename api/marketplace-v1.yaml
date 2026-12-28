@@ -66,6 +66,93 @@ paths:
                 $ref: '#/components/schemas/Catalog'
         '304':
           description: Not modified (If-None-Match matches)
+  /api/v1/marketplace/deltas.json:
+    get:
+      summary: Signed deltas-v1 index (canonical JSON bytes; Sprint 132)
+      description: |
+        Store-key-signed `deltas-v1` sibling of `catalog.json` listing signed
+        `.gpd` delta packages for published target packages. Old catalog-v1
+        clients do not request this endpoint.
+      security: []
+      responses:
+        '200':
+          description: Signed delta index
+          headers:
+            ETag: {schema: {type: string}}
+            Cache-Control: {schema: {type: string, example: no-cache}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeltaIndex'}
+  /api/v1/marketplace/packages/{app_id}/{version}/deltas:
+    post:
+      summary: Upload a signed .gpd delta for a stored package (Sprint 132)
+      description: |
+        `multipart/form-data` part `file` containing a `gpd-1` delta. The server
+        verifies structure/schema/signature against allowed package keys, target
+        `to_version`/`to_sha256` against the stored package, and base package
+        existence/matching `from_sha256`; stores the blob under `deltas/` and
+        includes it in signed `deltas.json` when the target is published.
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '201':
+          description: Delta stored
+          content:
+            application/json:
+              schema: {type: object}
+        '200':
+          description: Idempotent duplicate delta
+          content:
+            application/json:
+              schema: {type: object}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413':
+          description: Delta upload exceeds limit
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422':
+          description: Delta verification/target/base validation failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /deltas/{app_id}/{from_version}/{to_version}/{filename}:
+    get:
+      summary: Download a published delta (.gpd) with Range/ETag
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - name: from_version
+          in: path
+          required: true
+          schema: {type: string}
+        - name: to_version
+          in: path
+          required: true
+          schema: {type: string}
+        - name: filename
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Delta bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/marketplace/apps/{app_id}:
     get:
       summary: Published versions of one app
@@ -319,6 +406,30 @@ components:
         name: {type: string}
         description: {type: string}
         icon_url: {type: string, format: uri}
+    DeltaIndexItem:
+      type: object
+      required: [app_id, from_version, from_sha256, to_version, to_sha256, format, size, sha256, url]
+      properties:
+        app_id: {type: string}
+        from_version: {type: string}
+        from_sha256: {type: string}
+        to_version: {type: string}
+        to_sha256: {type: string}
+        format: {type: string, enum: [gpd-1]}
+        size: {type: integer, minimum: 1}
+        sha256: {type: string}
+        url: {type: string, format: uri}
+    DeltaIndex:
+      type: object
+      required: [deltas_version, store_id, generated_at, items, signature]
+      properties:
+        deltas_version: {type: integer, enum: [1]}
+        store_id: {type: string}
+        generated_at: {type: string}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/DeltaIndexItem'}
+        signature: {type: string}
     Catalog:
       type: object
       required: [catalog_version, store_id, generated_at, items, signature]

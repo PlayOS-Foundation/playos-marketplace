@@ -33,7 +33,7 @@ runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL DSN (`postgres://playos_marketplace:…@postgres:5432/playos_marketplace?sslmode=disable`) |
 | `PLAYOS_HTTP_ADDR` | `:8080` | Listen address |
-| `PLAYOS_MARKETPLACE_DATA_DIR` | `/srv/marketplace` | Data root: `packages/` (published blobs/icons) and `tmp/` (staging uploads, same filesystem) |
+| `PLAYOS_MARKETPLACE_DATA_DIR` | `/srv/marketplace` | Data root: `packages/` (published blobs/icons), `deltas/` (signed `.gpd` blobs), and `tmp/` (staging uploads, same filesystem) |
 | `PLAYOS_MARKETPLACE_PUBLIC_BASE_URL` | `http://localhost:8080` | Public HTTPS/HTTP base used to build catalog `url`/`icon_url` (e.g. `https://store.playos.dev`) |
 | `PLAYOS_MARKETPLACE_STORE_ID` | `official` | Catalog `store_id` |
 | `PLAYOS_MARKETPLACE_STORE_NAME` | `PlayOS Store` | Store display name |
@@ -45,6 +45,7 @@ runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`
 | `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` | `1073741824` | Max `.gpk` upload (1 GiB) |
 | `PLAYOS_MARKETPLACE_MAX_API_VERSION` | `1` | Max package/manifest `api_version` |
 | `PLAYOS_MARKETPLACE_ARCHITECTURES` | `x86_64` | Allowed package architectures |
+| `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` | `3` | Retained delta base versions per target package (oldest pruned) |
 
 Migrations are embedded and run automatically at startup (`marketplaced -migrate`
 runs them and exits). Storage layout:
@@ -54,6 +55,7 @@ $PLAYOS_MARKETPLACE_DATA_DIR/
   tmp/                                   # staging uploads (cleaned on success/error)
   packages/<app_id>/<version>/<app_id>-<version>.gpk
   packages/<app_id>/<version>/icon.png   # when the manifest declares an icon
+  deltas/<app_id>/<from_version>/<to_version>/<app_id>-<from>-to-<to>.gpd
 ```
 
 ## Run locally
@@ -99,9 +101,12 @@ upload/publish/download/auth matrix against an in-process JWKS.
    ```
 
    `playos publish` uploads the multipart `.gpk`, verifies the response and (unless
-   `--no-publish`) calls the publish endpoint; pass `--no-publish` to leave a draft,
-   and use `--json` for machine output. `PLAYOS_MARKETPLACE_TOKEN` may carry the
-   token instead of `--token`; never print/commit it.
+   `--no-publish`) calls the publish endpoint; after full publish it automatically
+   generates/uploads signed `.gpd` deltas against previous published versions
+   (`--delta-from old.gpk`, `--no-delta`, `--key`/`PLAYOS_DEV_KEY` for delta signing)
+   and reports `deltas`/`delta_skipped`. Pass `--no-publish` to leave a draft (deltas
+   are skipped), and use `--json` for machine output. `PLAYOS_MARKETPLACE_TOKEN` may
+   carry the token instead of `--token`; never print/commit it.
 3. Verify the signed catalog with the tooling (`playos store verify` semantics) or
    the store public key from `/api/v1/marketplace/store`; clients verify the
    catalog signature before listing items and the `.gpk` signature/hashes before
@@ -116,17 +121,24 @@ See [`api/marketplace-v1.yaml`](../api/marketplace-v1.yaml) for the full contrac
   `GET/HEAD /api/v1/marketplace/packages/{app_id}/{version}` (published only),
   `GET/HEAD /packages/{app_id}/{version}/<app_id>-<version>.gpk|icon.png`
   (Range/ETag supported via `http.ServeContent`).
+- Public deltas (Sprint 132): `GET /api/v1/marketplace/deltas.json` (canonical
+  store-key-signed `deltas-v1` index), `GET/HEAD /deltas/{app_id}/{from_version}/
+  {to_version}/<app_id>-<from>-to-<to>.gpd` (Range/ETag). `catalog.json` remains
+  `catalog-v1` unchanged.
 - Publisher/admin (`Authorization: Bearer`): `POST /api/v1/marketplace/packages`
   (multipart `file`; verifies GPK1 signature/allowed key, per-file SHA-256,
   Merkle root, canonical manifest, api/arch; stores draft),
   `POST .../packages/{app_id}/{version}/publish|unpublish`,
+  `POST .../packages/{app_id}/{version}/deltas` (multipart `file` `.gpd`;
+  verifies signature/schema/target package/base package; stores under `deltas/`),
   `GET /api/v1/marketplace/packages[?status=…]`,
   `GET /api/v1/marketplace/packages/{app_id}/{version}` (own drafts).
 - Errors are JSON `{"ok":false,"error":{"code","message"}}` with stable codes
   (`unauthorized`, `forbidden_publisher`, `package_conflict`,
   `payload_too_large`, `not_found`, `invalid_signature`, `invalid_manifest`,
   `manifest_mismatch`, `hash_mismatch`, `bad_merkle`, `arch_mismatch`,
-  `api_too_new`, `unsafe_path`, `unsupported_format`, …).
+  `api_too_new`, `unsafe_path`, `unsupported_format`, `delta_target_mismatch`,
+  `delta_base_missing`, `delta_conflict`, `delta_too_large`, …).
 
 ## Notes and limits
 

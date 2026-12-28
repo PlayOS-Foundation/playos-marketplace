@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -48,6 +49,21 @@ type Package struct {
 	PublishedAt   *time.Time
 }
 
+// Delta is one marketplace delta row (Sprint 132).
+type Delta struct {
+	ID          int64
+	AppID       string
+	FromVersion string
+	FromSHA256  string
+	ToVersion   string
+	ToSHA256    string
+	Format      string
+	SizeBytes   int64
+	SHA256      string
+	StoragePath string
+	CreatedAt   time.Time
+}
+
 // Repository is the metadata store interface.
 type Repository interface {
 	Ping(ctx context.Context) error
@@ -57,6 +73,10 @@ type Repository interface {
 	UpdateStatus(ctx context.Context, appID, version, status string, now time.Time) (*Package, error)
 	List(ctx context.Context, publisherID string, all bool, status string) ([]Package, error)
 	ListPublished(ctx context.Context) ([]Package, error)
+	GetDelta(ctx context.Context, appID, fromVersion, toVersion string) (*Delta, error)
+	InsertDelta(ctx context.Context, d *Delta) (bool, error)
+	ListDeltas(ctx context.Context) ([]Delta, error)
+	DeleteDelta(ctx context.Context, appID, fromVersion, toVersion string) error
 	Close() error
 }
 
@@ -220,16 +240,94 @@ func (r *PostgresRepository) ListPublished(ctx context.Context) ([]Package, erro
 	return out, rows.Err()
 }
 
+const deltaColumns = `id, app_id, from_version, from_sha256, to_version, to_sha256,
+	format, size_bytes, sha256, storage_path, created_at`
+
+func scanDelta(sc scanner) (*Delta, error) {
+	var d Delta
+	err := sc.Scan(&d.ID, &d.AppID, &d.FromVersion, &d.FromSHA256, &d.ToVersion,
+		&d.ToSHA256, &d.Format, &d.SizeBytes, &d.SHA256, &d.StoragePath, &d.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (r *PostgresRepository) GetDelta(ctx context.Context, appID, fromVersion, toVersion string) (*Delta, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT `+deltaColumns+` FROM package_deltas
+		WHERE app_id=$1 AND from_version=$2 AND to_version=$3`, appID, fromVersion, toVersion)
+	d, err := scanDelta(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (r *PostgresRepository) InsertDelta(ctx context.Context, d *Delta) (bool, error) {
+	format := d.Format
+	if format == "" {
+		format = "gpd-1"
+	}
+	row := r.db.QueryRowContext(ctx, `INSERT INTO package_deltas
+		(app_id, from_version, from_sha256, to_version, to_sha256, format,
+		 size_bytes, sha256, storage_path, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+		ON CONFLICT (app_id, from_version, to_version) DO NOTHING
+		RETURNING id, created_at`,
+		d.AppID, d.FromVersion, d.FromSHA256, d.ToVersion, d.ToSHA256, format,
+		d.SizeBytes, d.SHA256, d.StoragePath)
+	var id int64
+	var created time.Time
+	if err := row.Scan(&id, &created); errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	d.ID = id
+	d.Format = format
+	d.CreatedAt = created
+	return true, nil
+}
+
+func (r *PostgresRepository) ListDeltas(ctx context.Context) ([]Delta, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+deltaColumns+` FROM package_deltas
+		ORDER BY app_id ASC, to_version ASC, from_version ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Delta, 0)
+	for rows.Next() {
+		d, err := scanDelta(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+func (r *PostgresRepository) DeleteDelta(ctx context.Context, appID, fromVersion, toVersion string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM package_deltas
+		WHERE app_id=$1 AND from_version=$2 AND to_version=$3`, appID, fromVersion, toVersion)
+	return err
+}
+
 // MemoryRepository is an in-memory Repository for tests and local tooling.
 type MemoryRepository struct {
 	mu       sync.Mutex
 	nextID   int64
 	packages map[string]*Package
+	deltas   map[string]*Delta
 }
 
 // NewMemoryRepository creates an empty in-memory repository.
 func NewMemoryRepository() *MemoryRepository {
-	return &MemoryRepository{packages: make(map[string]*Package)}
+	return &MemoryRepository{packages: make(map[string]*Package),
+		deltas: make(map[string]*Delta)}
 }
 
 func memKey(appID, version string) string { return appID + "\x00" + version }
@@ -340,4 +438,72 @@ func sortPackages(out []Package) {
 			out[j-1], out[j] = out[j], out[j-1]
 		}
 	}
+}
+
+func memDeltaKey(appID, fromVersion, toVersion string) string {
+	return appID + "\x00" + fromVersion + "\x00" + toVersion
+}
+
+func cloneDelta(d *Delta) *Delta {
+	c := *d
+	return &c
+}
+
+func (m *MemoryRepository) GetDelta(_ context.Context, appID, fromVersion, toVersion string) (*Delta, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deltas[memDeltaKey(appID, fromVersion, toVersion)]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return cloneDelta(d), nil
+}
+
+func (m *MemoryRepository) InsertDelta(_ context.Context, d *Delta) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := memDeltaKey(d.AppID, d.FromVersion, d.ToVersion)
+	if _, ok := m.deltas[k]; ok {
+		return false, nil
+	}
+	m.nextID++
+	c := cloneDelta(d)
+	c.ID = m.nextID
+	if c.Format == "" {
+		c.Format = "gpd-1"
+	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = time.Now().UTC()
+	}
+	m.deltas[k] = c
+	d.ID = c.ID
+	d.Format = c.Format
+	d.CreatedAt = c.CreatedAt
+	return true, nil
+}
+
+func (m *MemoryRepository) ListDeltas(_ context.Context) ([]Delta, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Delta, 0, len(m.deltas))
+	for _, d := range m.deltas {
+		out = append(out, *cloneDelta(d))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AppID != out[j].AppID {
+			return out[i].AppID < out[j].AppID
+		}
+		if out[i].ToVersion != out[j].ToVersion {
+			return out[i].ToVersion < out[j].ToVersion
+		}
+		return out[i].FromVersion < out[j].FromVersion
+	})
+	return out, nil
+}
+
+func (m *MemoryRepository) DeleteDelta(_ context.Context, appID, fromVersion, toVersion string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.deltas, memDeltaKey(appID, fromVersion, toVersion))
+	return nil
 }
