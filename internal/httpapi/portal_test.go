@@ -56,8 +56,12 @@ func TestPortalServesCatalogShellAndAssets(t *testing.T) {
 		if ct := resp.Header.Get("Content-Type"); ct != tc.ct {
 			t.Fatalf("GET %s content-type=%q want %q", tc.path, ct, tc.ct)
 		}
-		if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=86400" {
-			t.Fatalf("GET %s cache-control=%q", tc.path, cc)
+		wantCC := "public, max-age=86400"
+		if tc.path == "/assets/config.js" {
+			wantCC = "no-cache"
+		}
+		if cc := resp.Header.Get("Cache-Control"); cc != wantCC {
+			t.Fatalf("GET %s cache-control=%q want %q", tc.path, cc, wantCC)
 		}
 		if len(data) == 0 {
 			t.Fatalf("GET %s returned empty body", tc.path)

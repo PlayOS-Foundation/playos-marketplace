@@ -320,7 +320,11 @@ func (s *Server) handlePortalAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", portalAssetContentType(rel))
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if rel == "config.js" {
+		w.Header().Set("Cache-Control", "no-cache")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
