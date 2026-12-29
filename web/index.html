@@ -12,7 +12,7 @@
   <meta property="og:image" content="https://playos.dev/assets/og.png">
   <link rel="canonical" href="https://store.playos.dev/">
   <meta name="theme-color" content="#06142e">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://store.playos.dev; style-src 'self'; script-src 'self'; connect-src 'self' https://auth.playos.dev https://auth.lvh.me:18443 https://playos.lan:8443; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://store.playos.dev; style-src 'self'; script-src 'self'; connect-src 'self' https://auth.playos.dev https://auth.lvh.me:18443 https://playos.lan:8443 http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'self'; object-src 'none'">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306142e'/%3E%3Cpath d='M12 10.5v11l10-5.5z' fill='%235cc8ff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/portal.css">
   <script defer src="assets/config.js"></script>
@@ -53,7 +53,36 @@
   </header>
 
   <main>
-    <section id="catalog">
+    <section id="store-front" hidden>
+      <div class="wrap">
+        <div class="front-card">
+          <span class="eyebrow"><span class="dot"></span>PlayOSUniverse account</span>
+          <h2 class="front-title">Sign in to enter the PlayOS Store</h2>
+          <p class="front-lede">Your PlayOSUniverse account carries your identity across PlayOS. Sign in to browse the store, download packages and continue on your handheld — or keep browsing the catalog without an account.</p>
+          <div class="front-actions cta-row">
+            <a class="btn btn-primary" id="front-signin" data-auth-login href="https://auth.playos.dev/auth/login">Sign in</a>
+            <a class="btn btn-ghost" id="front-signup" data-auth-register href="https://auth.playos.dev/auth/register">Create account</a>
+          </div>
+          <div class="front-features">
+            <div class="front-feature">
+              <h3>Signed packages</h3>
+              <p>Free content first — every download is a signed <code>.gpk</code> verified by the store key.</p>
+            </div>
+            <div class="front-feature">
+              <h3>One identity</h3>
+              <p>Link the same PlayOSUniverse account to your PlayOS handheld with a short code.</p>
+            </div>
+            <div class="front-feature">
+              <h3>Always optional</h3>
+              <p>PlayOS works offline without an account — and the catalog stays open to browse.</p>
+            </div>
+          </div>
+          <a class="front-guest" id="browse-guest" href="#catalog">Browse the catalog without signing in →</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="catalog" hidden>
       <div class="wrap">
         <div class="toolbar">
           <div class="search-wrap">

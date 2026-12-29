@@ -140,6 +140,25 @@ See [`api/marketplace-v1.yaml`](../api/marketplace-v1.yaml) for the full contrac
   `api_too_new`, `unsafe_path`, `unsupported_format`, `delta_target_mismatch`,
   `delta_base_missing`, `delta_conflict`, `delta_too_large`, …).
 
+## Web portal (Sprint 133)
+
+`marketplaced` also serves the static player storefront on the same origin:
+
+- `GET /` — PlayOS Store catalog (search/filter, latest version per `app_id`), with a
+  signed-out front page asking players to sign in through PlayOSUniverse
+  (`auth.playos.dev`, optional — "Browse the catalog without signing in" stays available).
+- `GET /app/<app_id>` — app details and the `.gpk` download link (unknown/invalid ids get a
+  themed 404 page); `GET /assets/*` — embedded CSS/JS/fonts (PlayOS theme).
+
+The portal reads the same signed `/api/v1/marketplace/catalog.json` and needs no extra
+configuration. Player sign-in is optional: point the `..` BFF at the store origin with
+`PLAYOS_WEB_ALLOWED_NEXT_ORIGINS` (absolute `?next=` return origins) and
+`PLAYOS_WEB_CORS_ORIGINS` (exact origins allowed credentialed CORS on `/auth/session` and
+`/auth/logout`); with both unset the portal still works signed-out. Static preview:
+`web/README.md`. To disable/serve the portal elsewhere, serve the store API from
+`marketplaced` behind your own static host and route `/api/v1/marketplace/*`,
+`/packages/*`, `/deltas/*`, `/healthz` to it.
+
 ## Notes and limits
 
 - v1 is **free content only**; no payments, accounts for downloaders, ratings or

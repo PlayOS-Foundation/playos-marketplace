@@ -213,3 +213,46 @@ and its download URL 404s. Delete the disposable test player if one was created.
   only through an explicit operator retention procedure after a backup.
 - Volume snapshots/offsite restic and TOTP/SMTP operator settings are documented in
   `playos-cloud/docs/security-hardening.md`; keep `security-audit.sh` at 0 failures.
+
+## 9. Store web portal (Sprint 133)
+
+`marketplaced` embeds the static player storefront (`web/` via `go:embed`) and serves it on
+the same origin as the API. Caddy's `store.playos.dev` block routes `/`, `/app/*` and
+`/assets/*` to `marketplaced:8080`; the existing `/api/v1/marketplace/*`, `/packages/*`,
+`/deltas/*`, `/healthz` handles, shared security headers and the 404 fallback stay.
+
+1. Update the `playos-marketplace` checkout on the VPS (the compose build context) and
+   rebuild/recreate only the store service + Caddy:
+   ```sh
+   cd /opt/playos/playos-cloud/identity   # VPS checkout path
+   docker compose build marketplaced
+   docker compose up -d marketplaced caddy
+   ```
+2. Update the `playos-cloud` checkout + `identity/.env` on the VPS for portal sign-in
+   (Sprint 133):
+   ```sh
+   # identity/.env additions (never print the whole file)
+   PLAYOS_WEB_ALLOWED_NEXT_ORIGINS=https://store.playos.dev
+   PLAYOS_WEB_CORS_ORIGINS=https://store.playos.dev,https://playos.dev
+   ```
+   then rebuild/recreate the BFF and Caddy:
+   ```sh
+   docker compose build web
+   docker compose up -d web caddy
+   ```
+3. Verify:
+   ```sh
+   ./scripts/marketplace-smoke.sh https://store.playos.dev
+   ./scripts/security-audit.sh --static && ./scripts/security-audit.sh
+   curl -fsS https://store.playos.dev/ | grep -q 'PlayOS Store'
+   curl -s -o /dev/null -w '%{http_code}\n' https://store.playos.dev/app/com.example.nonexistent   # 404
+   curl -sS -D - -o /dev/null -H 'Origin: https://store.playos.dev' https://auth.playos.dev/auth/session | grep -i '^access-control-allow-origin: https://store.playos.dev'
+   ```
+   In a browser: signed-out `https://store.playos.dev/` shows the Store front page with
+   Sign in / Create account (through `https://playos.dev/signin.html?next=...`), while a
+   signed-in session at `auth.playos.dev` lands directly in the catalog with the username
+   and Log out in the nav.
+4. Rollback: check out the previous `playos-marketplace`/`playos-cloud` commits, rebuild
+   `marketplaced` + `web`, `docker compose up -d marketplaced web caddy`; the volume and DB
+   are untouched (`PLAYOS_WEB_ALLOWED_NEXT_ORIGINS`/`PLAYOS_WEB_CORS_ORIGINS` empty restore
+   the previous same-origin-only behavior).

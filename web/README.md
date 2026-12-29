@@ -7,7 +7,8 @@ account at `auth.playos.dev`.
 
 ## Layout
 
-- `index.html` — catalog grid, search/filter, PlayOSUniverse sign-in header
+- `index.html` — signed-out front page (Sign in / Create account through playos.dev) +
+  catalog grid with search/filter and PlayOSUniverse sign-in header
 - `app.html` — app detail and `.gpk` download (`app.html?id=<app_id>`, also served at
   `/app/<app_id>` by `marketplaced`)
 - `notfound.html` — themed 404 page (served for unknown/invalid `/app/<app_id>`)
@@ -29,9 +30,12 @@ python3 -m http.server 8000
 ```
 
 `?catalog=` overrides the catalog URL for standalone preview (do not commit `catalog.json`).
+Opening `/` signed-out shows the Store front page (Sign in / Create account via
+`playos.dev/signin.html|signup.html?next=…`, or "Browse the catalog without signing in").
 Icons and package links point at `https://store.playos.dev` and are allowed by the CSP.
-Sign-in needs the BFF (`auth.playos.dev`) with CORS for the preview origin; otherwise the
-header stays in its signed-out state.
+Sign-in needs the BFF (`auth.playos.dev`) with CORS for the preview origin and
+`PLAYOS_WEB_ALLOWED_NEXT_ORIGINS`/`PLAYOS_WEB_CORS_ORIGINS`; otherwise the front page's
+Sign in buttons still lead to the playos.dev sign-in page.
 
 ## Tests
 

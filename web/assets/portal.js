@@ -23,6 +23,17 @@
     return "app.html?id=" + encodeURIComponent(id);
   }
 
+  function pageUrl(setting, fallbackPath) {
+    var raw = String(window[setting] || "");
+    var base = raw || (authOrigin() + fallbackPath);
+    var here = window.location.href.split("#")[0];
+    var sep = base.indexOf("?") === -1 ? "?" : "&";
+    return base + sep + "next=" + encodeURIComponent(here);
+  }
+
+  function signinUrl() { return pageUrl("PLAYOS_SIGNIN_URL", "/auth/login"); }
+  function signupUrl() { return pageUrl("PLAYOS_SIGNUP_URL", "/auth/register"); }
+
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -167,17 +178,11 @@
 
   /* ---------- PlayOSUniverse session ---------- */
 
-  function withAuthNext(link, path) {
-    if (!link) return;
-    var here = window.location.href.split("#")[0];
-    link.href = authOrigin() + path + "?next=" + encodeURIComponent(here);
-  }
-
   function rewriteAuthLinks() {
     var loginLinks = document.querySelectorAll("[data-auth-login]");
-    for (var i = 0; i < loginLinks.length; i++) withAuthNext(loginLinks[i], "/auth/login");
+    for (var i = 0; i < loginLinks.length; i++) loginLinks[i].href = signinUrl();
     var registerLinks = document.querySelectorAll("[data-auth-register]");
-    for (var j = 0; j < registerLinks.length; j++) withAuthNext(registerLinks[j], "/auth/register");
+    for (var j = 0; j < registerLinks.length; j++) registerLinks[j].href = signupUrl();
   }
 
   function renderAuthArea(session) {
@@ -196,15 +201,13 @@
       return;
     }
     var signin = document.createElement("a");
-    signin.href = authOrigin() + "/auth/login";
+    signin.href = signinUrl();
     signin.textContent = "Sign in";
-    withAuthNext(signin, "/auth/login");
     area.appendChild(signin);
     var signup = document.createElement("a");
     signup.className = "nav-cta";
-    signup.href = authOrigin() + "/auth/register";
+    signup.href = signupUrl();
     signup.textContent = "Sign up";
-    withAuthNext(signup, "/auth/register");
     area.appendChild(signup);
   }
 
@@ -212,7 +215,7 @@
     rewriteAuthLinks();
     var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = controller ? window.setTimeout(function () { controller.abort(); }, 5000) : null;
-    fetch(authOrigin() + "/auth/session", {
+    return fetch(authOrigin() + "/auth/session", {
       method: "GET",
       credentials: "include",
       headers: { "Accept": "application/json" },
@@ -223,10 +226,13 @@
       return response.json();
     }).then(function (data) {
       renderAuthArea(data);
+      return { session: data, ok: true };
     }).catch(function () {
       renderAuthArea(null);
-    }).then(function () {
+      return { session: null, ok: false };
+    }).then(function (result) {
       if (timer) window.clearTimeout(timer);
+      return result;
     });
   }
 
@@ -272,6 +278,38 @@
   }
 
   /* ---------- Catalog page ---------- */
+
+  var catalogStarted = false;
+
+  function showCatalog() {
+    var front = document.getElementById("store-front");
+    var catalog = document.getElementById("catalog");
+    if (front) front.hidden = true;
+    if (catalog) catalog.hidden = false;
+    if (!catalogStarted) {
+      catalogStarted = true;
+      initCatalogPage();
+    }
+  }
+
+  function showStoreFront(signInHref, signUpHref) {
+    var front = document.getElementById("store-front");
+    var catalog = document.getElementById("catalog");
+    if (catalog) catalog.hidden = true;
+    if (!front) { showCatalog(); return; }
+    var si = document.getElementById("front-signin");
+    var su = document.getElementById("front-signup");
+    if (si) si.href = signInHref;
+    if (su) su.href = signUpHref;
+    var guest = document.getElementById("browse-guest");
+    if (guest) {
+      guest.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        showCatalog();
+      });
+    }
+    front.hidden = false;
+  }
 
   function initCatalogPage() {
     var gridHost = document.getElementById("catalog-list");
@@ -501,10 +539,18 @@
   /* ---------- Boot ---------- */
 
   function boot() {
-    loadSession();
     var page = document.body.getAttribute("data-page");
-    if (page === "catalog") initCatalogPage();
-    else if (page === "app") initAppPage();
+    loadSession().then(function (result) {
+      if (page === "catalog") {
+        if (result.ok && result.session && result.session.authenticated) {
+          showCatalog();
+        } else {
+          showStoreFront(signinUrl(), signupUrl());
+        }
+      } else if (page === "app") {
+        initAppPage();
+      }
+    });
   }
 
   if (document.readyState === "loading") {
