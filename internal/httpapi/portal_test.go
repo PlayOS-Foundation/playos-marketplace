@@ -116,6 +116,17 @@ func TestPortalAppDetailAndNotFound(t *testing.T) {
 	if resp, _ := e.do(http.MethodGet, "/app/"+fixtureApp+"/", "", nil, ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /app fixture/ status=%d", resp.StatusCode)
 	}
+	// Static-preview style link used by the catalog cards.
+	resp, body = e.do(http.MethodGet, "/app.html?id="+fixtureApp, "", nil, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `data-page="app"`) {
+		t.Fatalf("GET /app.html?id=fixture status=%d", resp.StatusCode)
+	}
+	for _, badQ := range []string{"/app.html", "/app.html?id=", "/app.html?id=com.example.unknown", "/app.html?id=../server.go"} {
+		resp, body := e.do(http.MethodGet, badQ, "", nil, "")
+		if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "Page not found") {
+			t.Fatalf("GET %s status=%d want 404 themed page", badQ, resp.StatusCode)
+		}
+	}
 
 	for _, bad := range []string{
 		"/app/",

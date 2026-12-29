@@ -203,6 +203,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.servePortalPage(w, r, "index.html", http.StatusOK)
+	case path == "/app.html":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handlePortalAppQuery(w, r)
 	case strings.HasPrefix(path, "/app/"):
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -275,6 +280,15 @@ func (s *Server) catalogHasApp(ctx context.Context, appID string) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) handlePortalAppQuery(w http.ResponseWriter, r *http.Request) {
+	appID := r.URL.Query().Get("id")
+	if !portalAppIDValid(appID) || !s.catalogHasApp(r.Context(), appID) {
+		s.servePortalPage(w, r, "notfound.html", http.StatusNotFound)
+		return
+	}
+	s.servePortalPage(w, r, "app.html", http.StatusOK)
 }
 
 func (s *Server) handlePortalApp(w http.ResponseWriter, r *http.Request) {
