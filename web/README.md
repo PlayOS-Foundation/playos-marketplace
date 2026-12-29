@@ -30,8 +30,9 @@ python3 -m http.server 8000
 ```
 
 `?catalog=` overrides the catalog URL for standalone preview (do not commit `catalog.json`).
-Opening `/` signed-out shows the Store front page (Sign in / Create account via
-`playos.dev/signin.html|signup.html?next=…`, or "Browse the catalog without signing in").
+Opening `/` signed-out shows the Store front page (Sign in / Create account via the
+PlayOS-themed Keycloak login/register flow with `?next=`, or "Browse the catalog without
+signing in").
 Icons and package links point at `https://store.playos.dev` and are allowed by the CSP.
 Sign-in needs the BFF (`auth.playos.dev`) with CORS for the preview origin and
 `PLAYOS_WEB_ALLOWED_NEXT_ORIGINS`/`PLAYOS_WEB_CORS_ORIGINS`; otherwise the front page's
