@@ -65,13 +65,16 @@ The historical `.play` extension is superseded by **`.gpk`**.
   forces fallback in tests. `catalog-v1`/GPK1 stay unchanged.
 - **Web portal (Sprint 133):** `web/` is the static PlayOS Store player storefront
   (PlayOS/OpenXMB theme + self-hosted fonts copied from `playos-foundation/site/assets`),
-  embedded into `marketplaced` via `go:embed`. `GET /` serves the catalog UI, `GET /app/<app_id>`
-  the app detail (clean 404 page for unknown/invalid ids), `GET /assets/*` the embedded
-  assets; all API/package/delta routes are unchanged. The portal reads the signed
-  `/api/v1/marketplace/catalog.json` same-origin (latest version per `app_id`), links the
-  package `url`, validates/escapes catalog strings and URLs, and talks to the
-  `auth.playos.dev` BFF for player sign-in. Preview: `web/README.md` (`python3 -m http.server`
-  with `?catalog=catalog.json`); tests `internal/httpapi/portal_test.go`.
+  embedded into `marketplaced` via `go:embed`. `GET /` serves a signed-out front page
+  (Sign in / Create account via `playos.dev/signin.html|signup.html?next=`, or "Browse the
+  catalog without signing in") and the catalog UI for authenticated sessions, `GET
+  /app/<app_id>` the app detail (clean 404 page for unknown/invalid ids), `GET /assets/*`
+  the embedded assets; all API/package/delta routes are unchanged. The portal reads the
+  signed `/api/v1/marketplace/catalog.json` same-origin (latest version per `app_id`),
+  links the package `url`, validates/escapes catalog strings and URLs, and talks to the
+  `auth.playos.dev` BFF for player sign-in (allowlisted `next` + exact-origin CORS).
+  Preview: `web/README.md` (`python3 -m http.server` with `?catalog=catalog.json`); tests
+  `internal/httpapi/portal_test.go`.
 - **VPS storage/deployment:** Sprint 118 (`playos-cloud` identity compose/Caddy + dedicated
   Hetzner volume at `/srv/marketplace`, `store.playos.dev`); `marketplaced` uses
   `PLAYOS_MARKETPLACE_STORE_KEY[_FILE]` and `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS`.
