@@ -8,6 +8,7 @@ on:
       - 'api/**'
       - 'deploy/**'
       - 'worker/**'
+      - 'web/**'
       - 'Dockerfile'
       - 'go.mod'
       - 'go.sum'
@@ -19,6 +20,7 @@ on:
       - 'api/**'
       - 'deploy/**'
       - 'worker/**'
+      - 'web/**'
       - 'Dockerfile'
       - 'go.mod'
       - 'go.sum'
@@ -36,7 +38,7 @@ jobs:
           cache: true
       - name: gofmt
         run: |
-          files=$(gofmt -l $(find cmd internal -name '*.go'))
+          files=$(gofmt -l $(find cmd internal web -name '*.go'))
           if [ -n "$files" ]; then echo "unformatted: $files"; exit 1; fi
       - name: vet
         run: go vet ./...
@@ -44,6 +46,12 @@ jobs:
         run: go test ./...
       - name: build
         run: go build ./...
+      - name: portal assets
+        run: |
+          node --check web/assets/portal.js
+          node --check web/assets/config.js
+          test -s web/index.html && test -s web/app.html && test -s web/notfound.html
+          grep -q 'Content-Security-Policy' web/index.html
 
   worker-verify:
     runs-on: ubuntu-latest
