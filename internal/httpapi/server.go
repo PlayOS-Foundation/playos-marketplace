@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/keys"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/market"
 	"github.com/PlayOS-Foundation/playos-marketplace/internal/storage"
+	webui "github.com/PlayOS-Foundation/playos-marketplace/web"
 )
 
 const serviceName = "marketplace"
@@ -196,8 +198,133 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleDeltaDownload(w, r, rest[0], rest[1], rest[2], rest[3])
+	case path == "/":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.servePortalPage(w, r, "index.html", http.StatusOK)
+	case strings.HasPrefix(path, "/app/"):
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handlePortalApp(w, r)
+	case strings.HasPrefix(path, "/assets/"):
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handlePortalAsset(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "not found")
+	}
+}
+
+// portalAppIDValid matches the portal's client-side app id rule.
+func portalAppIDValid(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !alnum {
+			return false
+		}
+		if !alnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) servePortalPage(w http.ResponseWriter, r *http.Request, name string, status int) {
+	body, err := fs.ReadFile(webui.FS(), name)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func (s *Server) catalogHasApp(ctx context.Context, appID string) bool {
+	s.mu.Lock()
+	if len(s.catalogBytes) == 0 {
+		_ = s.rebuildCatalogLocked(ctx)
+	}
+	body := append([]byte(nil), s.catalogBytes...)
+	s.mu.Unlock()
+	if len(body) == 0 {
+		return false
+	}
+	var doc struct {
+		Items []struct {
+			AppID string `json:"app_id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return false
+	}
+	for _, it := range doc.Items {
+		if it.AppID == appID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handlePortalApp(w http.ResponseWriter, r *http.Request) {
+	appID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/app/"), "/")
+	if !portalAppIDValid(appID) || !s.catalogHasApp(r.Context(), appID) {
+		s.servePortalPage(w, r, "notfound.html", http.StatusNotFound)
+		return
+	}
+	s.servePortalPage(w, r, "app.html", http.StatusOK)
+}
+
+func portalAssetContentType(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".css"):
+		return "text/css; charset=utf-8"
+	case strings.HasSuffix(lower, ".js"):
+		return "text/javascript; charset=utf-8"
+	case strings.HasSuffix(lower, ".ttf"):
+		return "font/ttf"
+	case strings.HasSuffix(lower, ".woff2"):
+		return "font/woff2"
+	case strings.HasSuffix(lower, ".svg"):
+		return "image/svg+xml"
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png"
+	case strings.HasSuffix(lower, ".txt"):
+		return "text/plain; charset=utf-8"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func (s *Server) handlePortalAsset(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/assets/")
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") || strings.Contains(rel, "\\") || strings.Contains(rel, "//") {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
+	data, err := fs.ReadFile(webui.FS(), "assets/"+rel)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
+	w.Header().Set("Content-Type", portalAssetContentType(rel))
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
 	}
 }
 
