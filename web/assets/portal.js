@@ -20,7 +20,7 @@
   }
 
   function appHref(id) {
-    return "app.html?id=" + encodeURIComponent(id);
+    return "/app.html?id=" + encodeURIComponent(id);
   }
 
   function pageUrl(setting, fallbackPath) {
@@ -465,7 +465,7 @@
     document.title = "App not found — PlayOS Store";
     var back = document.createElement("a");
     back.className = "btn btn-ghost";
-    back.href = "index.html";
+    back.href = "/";
     back.textContent = "Back to the store";
     showState(host, "App not found",
       "This app is not in the PlayOS Store catalog. It may have been unpublished or the link may be wrong.",
@@ -505,7 +505,7 @@
     }
     var installLink = document.createElement("a");
     installLink.className = "btn btn-ghost";
-    installLink.href = "index.html";
+    installLink.href = "/";
     installLink.textContent = "Back to the store";
     actions.appendChild(installLink);
     body.appendChild(actions);

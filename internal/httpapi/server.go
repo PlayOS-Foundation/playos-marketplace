@@ -198,7 +198,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleDeltaDownload(w, r, rest[0], rest[1], rest[2], rest[3])
-	case path == "/":
+	case path == "/" || path == "/index.html":
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
 		}

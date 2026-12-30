@@ -21,10 +21,14 @@ func TestPortalServesCatalogShellAndAssets(t *testing.T) {
 		t.Fatalf("GET / cache-control=%q", cc)
 	}
 	html := string(body)
-	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "assets/portal.js", "Content-Security-Policy", "auth-area"} {
+	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=3", "Content-Security-Policy", "auth-area"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)
 		}
+	}
+	// /index.html is an alias for the storefront root.
+	if resp, body := e.do(http.MethodGet, "/index.html", "", nil, ""); resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "PlayOS Store") {
+		t.Fatalf("GET /index.html status=%d", resp.StatusCode)
 	}
 	for _, pattern := range []string{
 		`<script[^>]*src="([^"]+)"`,
@@ -32,7 +36,7 @@ func TestPortalServesCatalogShellAndAssets(t *testing.T) {
 		`<img[^>]*src="([^"]+)"`,
 	} {
 		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(html, -1) {
-			if !strings.HasPrefix(m[1], "assets/") && !strings.HasPrefix(m[1], "data:") {
+			if !strings.HasPrefix(m[1], "/assets/") && !strings.HasPrefix(m[1], "data:") {
 				t.Fatalf("index.html loads an external asset: %s", m[1])
 			}
 		}
@@ -109,7 +113,8 @@ func TestPortalAppDetailAndNotFound(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Fatalf("app page content-type=%q", ct)
 	}
-	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), "assets/portal.js") {
+	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=3`) ||
+		!strings.Contains(string(body), `/assets/portal.css?v=3`) {
 		t.Fatalf("app page is not the portal shell")
 	}
 	// Trailing slash resolves the same app.
