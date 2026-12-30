@@ -59,7 +59,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		StoreName:     get("PLAYOS_MARKETPLACE_STORE_NAME", "PlayOS Store"),
 		Issuer:        strings.TrimRight(get("PLAYOS_MARKETPLACE_ISSUER", "https://auth.playos.dev/realms/playos"), "/"),
 		JWKSURL:       get("PLAYOS_MARKETPLACE_JWKS_URL", "http://keycloak:8080/realms/playos/protocol/openid-connect/certs"),
-		Clients:       splitCSV(get("PLAYOS_MARKETPLACE_CLIENTS", "playos-web,playos-publisher")),
+		Clients:       splitCSV(get("PLAYOS_MARKETPLACE_CLIENTS", "playos-web,playos-publisher,playos-cli")),
 		MaxAPIVersion: 1,
 		Architectures: splitCSV(get("PLAYOS_MARKETPLACE_ARCHITECTURES", "x86_64")),
 	}

@@ -8,7 +8,7 @@ info:
     serve a store-key-signed `catalog-v1` document and published package bytes.
     Publisher endpoints require a Keycloak OIDC access token (RS256) whose
     `realm_access.roles` (or top-level `roles`) contains `publisher` or `admin`
-    and whose `azp`/`aud` is an allowed client (`playos-web`, `playos-publisher`).
+    and whose `azp`/`aud` is an allowed client (`playos-web`, `playos-publisher`, `playos-cli`).
     v1 is free content only; package bytes are accepted only if their `.gpk`
     signature verifies against the configured allowed platform/publisher keys.
 
@@ -52,8 +52,17 @@ paths:
                 $ref: '#/components/schemas/Store'
   /api/v1/marketplace/catalog.json:
     get:
-      summary: Signed catalog-v1 document (canonical JSON bytes)
+      summary: Signed catalog-v1 document (canonical JSON bytes; production by default)
+      description: |
+        Without `channel` (or `channel=prod`) returns the official production
+        catalog. `?channel=beta|dev` returns a store-key-signed `catalog-v1`
+        document of the packages active in that opt-in release channel (same
+        schema and signature format).
       security: []
+      parameters:
+        - name: channel
+          in: query
+          schema: {type: string, enum: [dev, beta, prod]}
       responses:
         '200':
           description: Signed catalog
@@ -220,6 +229,12 @@ paths:
                 file:
                   type: string
                   format: binary
+                release_notes:
+                  type: string
+                  description: Optional plain-text release notes (<=4000 bytes)
+                categories:
+                  type: string
+                  description: Optional comma-separated category slugs (<=8)
       responses:
         '201':
           description: Stored as draft
@@ -294,6 +309,145 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/channels:
+    get:
+      summary: List active release channels for a package (owner or admin)
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '200':
+          description: Active channels
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, app_id, version, status, channels]
+                properties:
+                  ok: {type: boolean}
+                  app_id: {type: string}
+                  version: {type: string}
+                  status: {type: string, enum: [draft, published, unpublished]}
+                  channels:
+                    type: array
+                    items: {type: string, enum: [dev, beta, prod]}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/channels/{channel}/publish:
+    post:
+      summary: Publish a package to a release channel (owner or admin; audited)
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+        - name: channel
+          in: path
+          required: true
+          schema: {type: string, enum: [dev, beta, prod]}
+      responses:
+        '200':
+          description: Channel published
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/channels/{channel}/unpublish:
+    post:
+      summary: Remove a package from a release channel (owner or admin; audited)
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+        - name: channel
+          in: path
+          required: true
+          schema: {type: string, enum: [dev, beta, prod]}
+      responses:
+        '200':
+          description: Channel unpublished
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/metadata:
+    put:
+      summary: Update validated release notes and categories (owner or admin; audited)
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                release_notes: {type: string, maxLength: 4000}
+                categories:
+                  type: array
+                  maxItems: 8
+                  items: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,23}$'}
+      responses:
+        '200':
+          description: Metadata updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, package]
+                properties:
+                  ok: {type: boolean}
+                  package: {$ref: '#/components/schemas/Package'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/admin/audit:
+    get:
+      summary: List marketplace channel/metadata audit events (admin only)
+      parameters:
+        - name: app_id
+          in: query
+          schema: {type: string}
+        - name: version
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 100}
+      responses:
+        '200':
+          description: Audit events (newest first)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, events]
+                properties:
+                  ok: {type: boolean}
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer}
+                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update]}
+                        app_id: {type: string}
+                        version: {type: string}
+                        channel: {type: string}
+                        actor_sub: {type: string}
+                        actor_name: {type: string}
+                        detail: {type: string}
+                        created_at: {type: string, format: date-time}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /packages/{app_id}/{version}/{filename}:
     get:
       summary: Download a published package (or its icon)
@@ -375,7 +529,8 @@ components:
                 invalid_package, invalid_structure, invalid_header, invalid_signature,
                 invalid_manifest, manifest_missing, manifest_mismatch, unsupported_format,
                 unsupported_type, api_too_new, arch_mismatch, size_mismatch, hash_mismatch,
-                bad_merkle, unsafe_path, duplicate_path, unavailable, internal.
+                bad_merkle, unsafe_path, duplicate_path, invalid_channel,
+                invalid_metadata, unavailable, internal.
             message: {type: string}
     Store:
       type: object
@@ -457,6 +612,11 @@ components:
         name: {type: string}
         description: {type: string}
         icon_url: {type: string, format: uri}
+        publisher_name: {type: string}
+        release_notes: {type: string}
+        categories:
+          type: array
+          items: {type: string}
         published_at: {type: string, format: date-time}
     Package:
       type: object
@@ -481,6 +641,13 @@ components:
         published_at: {type: string, format: date-time}
         filename: {type: string}
         download_url: {type: string, format: uri}
+        channels:
+          type: array
+          items: {type: string, enum: [dev, beta, prod]}
+        release_notes: {type: string}
+        categories:
+          type: array
+          items: {type: string}
     UploadResult:
       type: object
       required: [ok, app_id, version, type, sha256, size, status, duplicate, filename, download_url]
@@ -495,6 +662,13 @@ components:
         duplicate: {type: boolean}
         filename: {type: string}
         download_url: {type: string, format: uri}
+        channels:
+          type: array
+          items: {type: string, enum: [dev, beta, prod]}
+        release_notes: {type: string}
+        categories:
+          type: array
+          items: {type: string}
     StatusResult:
       type: object
       required: [ok, app_id, version, status, catalog_url]
@@ -503,5 +677,9 @@ components:
         app_id: {type: string}
         version: {type: string}
         status: {type: string, enum: [draft, published, unpublished]}
+        channel: {type: string, enum: [dev, beta, prod]}
+        channels:
+          type: array
+          items: {type: string, enum: [dev, beta, prod]}
         catalog_url: {type: string, format: uri}
         generated_at: {type: string}

@@ -122,7 +122,8 @@ Required env (set on VPS in `.env`, placeholders in `.env.example`):
 (`./marketplace/store-key.sec`), `PLAYOS_MARKETPLACE_STORE_KEY_FILE`
 (`/run/secrets/store-key.sec`), `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS`,
 `PLAYOS_MARKETPLACE_ISSUER`, `PLAYOS_MARKETPLACE_JWKS_URL`,
-`PLAYOS_MARKETPLACE_CLIENTS`, `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` (1 GiB),
+`PLAYOS_MARKETPLACE_CLIENTS` (default `playos-web,playos-publisher,playos-cli`),
+`PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` (1 GiB),
 `PLAYOS_MARKETPLACE_ARCHITECTURES` (`x86_64`; PlayOS targets x86_64 even though the
 VPS is arm64), `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` (default `3`). Keycloak is already applied — do not run `apply-realm.sh` or recreate
 `playos-publisher`; verify `./scripts/apply-secrets.sh` idempotently if needed and keep

@@ -41,7 +41,7 @@ runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`
 | `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS` | S93 dev key | Allowed `.gpk` signer public key(s), comma-separated |
 | `PLAYOS_MARKETPLACE_ISSUER` | `https://auth.playos.dev/realms/playos` | Expected JWT `iss` |
 | `PLAYOS_MARKETPLACE_JWKS_URL` | `http://keycloak:8080/realms/playos/protocol/openid-connect/certs` | Keycloak JWKS endpoint (public URL for non-compose runs) |
-| `PLAYOS_MARKETPLACE_CLIENTS` | `playos-web,playos-publisher` | Allowed token `azp`/`aud` clients |
+| `PLAYOS_MARKETPLACE_CLIENTS` | `playos-web,playos-publisher,playos-cli` | Allowed token `azp`/`aud` clients |
 | `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` | `1073741824` | Max `.gpk` upload (1 GiB) |
 | `PLAYOS_MARKETPLACE_MAX_API_VERSION` | `1` | Max package/manifest `api_version` |
 | `PLAYOS_MARKETPLACE_ARCHITECTURES` | `x86_64` | Allowed package architectures |
@@ -117,7 +117,8 @@ upload/publish/download/auth matrix against an in-process JWKS.
 See [`api/marketplace-v1.yaml`](../api/marketplace-v1.yaml) for the full contract.
 
 - Public: `GET /healthz`, `GET /api/v1/marketplace/store`,
-  `GET /api/v1/marketplace/catalog.json`, `GET /api/v1/marketplace/apps/{app_id}`,
+  `GET /api/v1/marketplace/catalog.json` (official prod catalog; `?channel=beta|dev`
+  returns a signed catalog for that channel), `GET /api/v1/marketplace/apps/{app_id}`,
   `GET/HEAD /api/v1/marketplace/packages/{app_id}/{version}` (published only),
   `GET/HEAD /packages/{app_id}/{version}/<app_id>-<version>.gpk|icon.png`
   (Range/ETag supported via `http.ServeContent`).
@@ -129,6 +130,11 @@ See [`api/marketplace-v1.yaml`](../api/marketplace-v1.yaml) for the full contrac
   (multipart `file`; verifies GPK1 signature/allowed key, per-file SHA-256,
   Merkle root, canonical manifest, api/arch; stores draft),
   `POST .../packages/{app_id}/{version}/publish|unpublish`,
+  `POST .../packages/{app_id}/{version}/channels/{channel}/publish|unpublish`
+  (`dev`/`beta`/`prod`; channel changes audited), `GET
+  .../packages/{app_id}/{version}/channels`, `PUT
+  .../packages/{app_id}/{version}/metadata` (`release_notes`, `categories`),
+  `GET /api/v1/marketplace/admin/audit` (admin),
   `POST .../packages/{app_id}/{version}/deltas` (multipart `file` `.gpd`;
   verifies signature/schema/target package/base package; stores under `deltas/`),
   `GET /api/v1/marketplace/packages[?status=…]`,

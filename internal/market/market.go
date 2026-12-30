@@ -12,13 +12,40 @@ import (
 	"sync"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 const (
 	StatusDraft       = "draft"
 	StatusPublished   = "published"
 	StatusUnpublished = "unpublished"
+)
+
+// Release channels (Sprint 126).
+const (
+	ChannelDev  = "dev"
+	ChannelBeta = "beta"
+	ChannelProd = "prod"
+)
+
+// Channels lists the fixed release channels in promotion order.
+var Channels = []string{ChannelDev, ChannelBeta, ChannelProd}
+
+// ValidChannel reports whether channel is a known release channel.
+func ValidChannel(channel string) bool {
+	for _, c := range Channels {
+		if channel == c {
+			return true
+		}
+	}
+	return false
+}
+
+// Audit event kinds (Sprint 126).
+const (
+	AuditChannelPublish   = "channel_publish"
+	AuditChannelUnpublish = "channel_unpublish"
+	AuditMetadataUpdate   = "metadata_update"
 )
 
 // ErrNotFound is returned when a package does not exist.
@@ -47,6 +74,35 @@ type Package struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	PublishedAt   *time.Time
+	ReleaseNotes  string
+	Categories    []string
+	Channels      []string
+}
+
+// HasChannel reports whether the package is active in the given channel.
+func (p *Package) HasChannel(channel string) bool {
+	if p == nil {
+		return false
+	}
+	for _, c := range p.Channels {
+		if c == channel {
+			return true
+		}
+	}
+	return false
+}
+
+// AuditEvent is one marketplace channel/metadata audit row (Sprint 126).
+type AuditEvent struct {
+	ID        int64
+	Kind      string
+	AppID     string
+	Version   string
+	Channel   string
+	ActorSub  string
+	ActorName string
+	Detail    string
+	CreatedAt time.Time
 }
 
 // Delta is one marketplace delta row (Sprint 132).
@@ -73,6 +129,14 @@ type Repository interface {
 	UpdateStatus(ctx context.Context, appID, version, status string, now time.Time) (*Package, error)
 	List(ctx context.Context, publisherID string, all bool, status string) ([]Package, error)
 	ListPublished(ctx context.Context) ([]Package, error)
+	// ListPublishedChannel lists packages active in a release channel.
+	ListPublishedChannel(ctx context.Context, channel string) ([]Package, error)
+	// SetChannel activates or deactivates a channel for a package, updates the
+	// package status accordingly, and appends an audit row when state changes.
+	SetChannel(ctx context.Context, appID, version, channel string, active bool, actorSub, actorName string, now time.Time) (*Package, error)
+	ListChannels(ctx context.Context, appID, version string) ([]string, error)
+	UpdateMetadata(ctx context.Context, appID, version, notes string, categories []string, actorSub, actorName string, now time.Time) (*Package, error)
+	ListAudit(ctx context.Context, appID, version string, limit int) ([]AuditEvent, error)
 	GetDelta(ctx context.Context, appID, fromVersion, toVersion string) (*Delta, error)
 	InsertDelta(ctx context.Context, d *Delta) (bool, error)
 	ListDeltas(ctx context.Context) ([]Delta, error)
@@ -109,7 +173,9 @@ func (r *PostgresRepository) Ping(ctx context.Context) error { return r.db.PingC
 
 const selectColumns = `id, app_id, version, type, sha256, size_bytes, api_version,
 	architecture, min_api, name, description, icon_url, manifest, publisher_id,
-	publisher_name, status, storage_path, icon_path, created_at, updated_at, published_at`
+	publisher_name, status, storage_path, icon_path, created_at, updated_at, published_at,
+	release_notes, categories,
+	COALESCE((SELECT array_agg(pc.channel ORDER BY pc.channel) FROM package_channels pc WHERE pc.package_id = packages.id), '{}'::text[])`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -118,14 +184,19 @@ type scanner interface {
 func scanPackage(sc scanner) (*Package, error) {
 	var p Package
 	var manifest []byte
+	var categories pq.StringArray
+	var channels pq.StringArray
 	err := sc.Scan(&p.ID, &p.AppID, &p.Version, &p.Type, &p.SHA256, &p.SizeBytes,
 		&p.APIVersion, &p.Architecture, &p.MinAPI, &p.Name, &p.Description,
 		&p.IconURL, &manifest, &p.PublisherID, &p.PublisherName, &p.Status,
-		&p.StoragePath, &p.IconPath, &p.CreatedAt, &p.UpdatedAt, &p.PublishedAt)
+		&p.StoragePath, &p.IconPath, &p.CreatedAt, &p.UpdatedAt, &p.PublishedAt,
+		&p.ReleaseNotes, &categories, &channels)
 	if err != nil {
 		return nil, err
 	}
 	p.Manifest = append(json.RawMessage(nil), manifest...)
+	p.Categories = append([]string{}, categories...)
+	p.Channels = append([]string{}, channels...)
 	return &p, nil
 }
 
@@ -146,18 +217,20 @@ func (r *PostgresRepository) Insert(ctx context.Context, p *Package) (bool, erro
 	if manifest == "" {
 		manifest = "{}"
 	}
+	cats := append([]string{}, p.Categories...)
 	row := r.db.QueryRowContext(ctx, `INSERT INTO packages
 		(app_id, version, type, sha256, size_bytes, api_version, architecture,
 		 min_api, name, description, icon_url, manifest, publisher_id,
-		 publisher_name, status, storage_path, icon_path, created_at, updated_at, published_at)
+		 publisher_name, status, storage_path, icon_path, created_at, updated_at, published_at,
+		 release_notes, categories)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,$17,now(),now(),
-		        CASE WHEN $15 = 'published' THEN now() ELSE NULL END)
+		        CASE WHEN $15 = 'published' THEN now() ELSE NULL END, $18, $19)
 		ON CONFLICT (app_id, version) DO NOTHING
 		RETURNING id`,
 		p.AppID, p.Version, orDefault(p.Type, "game"), p.SHA256, p.SizeBytes,
 		p.APIVersion, p.Architecture, p.MinAPI, p.Name, p.Description,
 		p.IconURL, manifest, p.PublisherID, p.PublisherName, orDefault(p.Status, StatusDraft),
-		p.StoragePath, p.IconPath)
+		p.StoragePath, p.IconPath, p.ReleaseNotes, pq.Array(cats))
 	var id int64
 	if err := row.Scan(&id); errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -176,6 +249,13 @@ func orDefault(v, def string) string {
 }
 
 func (r *PostgresRepository) UpdateStatus(ctx context.Context, appID, version, status string, now time.Time) (*Package, error) {
+	// Legacy helper (S117 tests): publish/unpublish map to the prod channel.
+	switch status {
+	case StatusPublished:
+		return r.SetChannel(ctx, appID, version, ChannelProd, true, "", "", now)
+	case StatusUnpublished:
+		return r.SetChannel(ctx, appID, version, ChannelProd, false, "", "", now)
+	}
 	row := r.db.QueryRowContext(ctx, `UPDATE packages
 		SET status = $3,
 		    updated_at = $4,
@@ -223,8 +303,15 @@ func (r *PostgresRepository) List(ctx context.Context, publisherID string, all b
 }
 
 func (r *PostgresRepository) ListPublished(ctx context.Context) ([]Package, error) {
+	return r.ListPublishedChannel(ctx, ChannelProd)
+}
+
+func (r *PostgresRepository) ListPublishedChannel(ctx context.Context, channel string) ([]Package, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+selectColumns+` FROM packages
-		WHERE status='published' ORDER BY app_id ASC, version ASC`)
+		WHERE status='published' AND EXISTS (
+			SELECT 1 FROM package_channels pc
+			WHERE pc.package_id = packages.id AND pc.channel = $1)
+		ORDER BY app_id ASC, version ASC`, channel)
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +323,200 @@ func (r *PostgresRepository) ListPublished(ctx context.Context) ([]Package, erro
 			return nil, err
 		}
 		out = append(out, *p)
+	}
+	return out, rows.Err()
+}
+
+func (r *PostgresRepository) ListChannels(ctx context.Context, appID, version string) ([]string, error) {
+	var pkgID int64
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM packages WHERE app_id=$1 AND version=$2`, appID, version).Scan(&pkgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT channel FROM package_channels WHERE package_id=$1 ORDER BY channel`, pkgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var ch string
+		if err := rows.Scan(&ch); err != nil {
+			return nil, err
+		}
+		out = append(out, ch)
+	}
+	return out, rows.Err()
+}
+
+func insertAuditTx(ctx context.Context, tx *sql.Tx, kind, appID, version, channel, actorSub, actorName, detail string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO marketplace_audit
+		(kind, app_id, version, channel, actor_sub, actor_name, detail, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		kind, appID, version, channel, actorSub, actorName, detail, now)
+	return err
+}
+
+func (r *PostgresRepository) SetChannel(ctx context.Context, appID, version, channel string, active bool, actorSub, actorName string, now time.Time) (*Package, error) {
+	if !ValidChannel(channel) {
+		return nil, fmt.Errorf("invalid channel %q", channel)
+	}
+	now = now.UTC()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var pkgID int64
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT id, status FROM packages WHERE app_id=$1 AND version=$2 FOR UPDATE`, appID, version).Scan(&pkgID, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	auditKind := AuditChannelPublish
+	if active {
+		res, err := tx.ExecContext(ctx, `INSERT INTO package_channels(package_id, channel, promoted_by, promoted_at)
+			VALUES ($1,$2,$3,$4) ON CONFLICT (package_id, channel) DO NOTHING`, pkgID, channel, actorSub, now)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
+		}
+		if status != StatusPublished {
+			changed = true
+		}
+		if changed {
+			if _, err := tx.ExecContext(ctx, `UPDATE packages
+				SET status='published', updated_at=$2, published_at=COALESCE(published_at,$2)
+				WHERE id=$1`, pkgID, now); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		auditKind = AuditChannelUnpublish
+		res, err := tx.ExecContext(ctx, `DELETE FROM package_channels WHERE package_id=$1 AND channel=$2`, pkgID, channel)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
+		}
+		if changed {
+			var remaining int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM package_channels WHERE package_id=$1`, pkgID).Scan(&remaining); err != nil {
+				return nil, err
+			}
+			nextStatus := StatusUnpublished
+			if remaining > 0 {
+				nextStatus = StatusPublished
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE packages SET status=$2, updated_at=$3 WHERE id=$1`, pkgID, nextStatus, now); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if changed {
+		if err := insertAuditTx(ctx, tx, auditKind, appID, version, channel, actorSub, actorName, "", now); err != nil {
+			return nil, err
+		}
+	}
+	row := tx.QueryRowContext(ctx, `SELECT `+selectColumns+` FROM packages WHERE id=$1`, pkgID)
+	p, err := scanPackage(row)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (r *PostgresRepository) UpdateMetadata(ctx context.Context, appID, version, notes string, categories []string, actorSub, actorName string, now time.Time) (*Package, error) {
+	now = now.UTC()
+	cats := append([]string{}, categories...)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var pkgID int64
+	var curNotes string
+	var curCats pq.StringArray
+	err = tx.QueryRowContext(ctx, `SELECT id, release_notes, categories FROM packages WHERE app_id=$1 AND version=$2 FOR UPDATE`, appID, version).Scan(&pkgID, &curNotes, &curCats)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE packages SET release_notes=$2, categories=$3, updated_at=$4 WHERE id=$1`,
+		pkgID, notes, pq.Array(cats), now); err != nil {
+		return nil, err
+	}
+	if curNotes != notes || stringsJoin(curCats) != stringsJoin(cats) {
+		if err := insertAuditTx(ctx, tx, AuditMetadataUpdate, appID, version, "", actorSub, actorName, "", now); err != nil {
+			return nil, err
+		}
+	}
+	row := tx.QueryRowContext(ctx, `SELECT `+selectColumns+` FROM packages WHERE id=$1`, pkgID)
+	p, err := scanPackage(row)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func stringsJoin(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += ","
+		}
+		out += p
+	}
+	return out
+}
+
+func (r *PostgresRepository) ListAudit(ctx context.Context, appID, version string, limit int) ([]AuditEvent, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	query := `SELECT id, kind, app_id, version, channel, actor_sub, actor_name, detail, created_at
+		FROM marketplace_audit WHERE 1=1`
+	args := []any{}
+	if appID != "" {
+		args = append(args, appID)
+		query += fmt.Sprintf(" AND app_id=$%d", len(args))
+	}
+	if version != "" {
+		args = append(args, version)
+		query += fmt.Sprintf(" AND version=$%d", len(args))
+	}
+	args = append(args, limit)
+	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args))
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AuditEvent, 0)
+	for rows.Next() {
+		var ev AuditEvent
+		if err := rows.Scan(&ev.ID, &ev.Kind, &ev.AppID, &ev.Version, &ev.Channel, &ev.ActorSub, &ev.ActorName, &ev.Detail, &ev.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
 	}
 	return out, rows.Err()
 }
@@ -318,10 +599,12 @@ func (r *PostgresRepository) DeleteDelta(ctx context.Context, appID, fromVersion
 
 // MemoryRepository is an in-memory Repository for tests and local tooling.
 type MemoryRepository struct {
-	mu       sync.Mutex
-	nextID   int64
-	packages map[string]*Package
-	deltas   map[string]*Delta
+	mu        sync.Mutex
+	nextID    int64
+	nextAudit int64
+	packages  map[string]*Package
+	deltas    map[string]*Delta
+	audit     []AuditEvent
 }
 
 // NewMemoryRepository creates an empty in-memory repository.
@@ -338,6 +621,8 @@ func (m *MemoryRepository) Close() error               { return nil }
 func clonePackage(p *Package) *Package {
 	c := *p
 	c.Manifest = append(json.RawMessage(nil), p.Manifest...)
+	c.Categories = append([]string{}, p.Categories...)
+	c.Channels = append([]string{}, p.Channels...)
 	if p.PublishedAt != nil {
 		t := *p.PublishedAt
 		c.PublishedAt = &t
@@ -385,7 +670,13 @@ func (m *MemoryRepository) Insert(_ context.Context, p *Package) (bool, error) {
 	return true, nil
 }
 
-func (m *MemoryRepository) UpdateStatus(_ context.Context, appID, version, status string, now time.Time) (*Package, error) {
+func (m *MemoryRepository) UpdateStatus(ctx context.Context, appID, version, status string, now time.Time) (*Package, error) {
+	switch status {
+	case StatusPublished:
+		return m.SetChannel(ctx, appID, version, ChannelProd, true, "", "", now)
+	case StatusUnpublished:
+		return m.SetChannel(ctx, appID, version, ChannelProd, false, "", "", now)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.packages[memKey(appID, version)]
@@ -394,13 +685,135 @@ func (m *MemoryRepository) UpdateStatus(_ context.Context, appID, version, statu
 	}
 	p.Status = status
 	p.UpdatedAt = now.UTC()
-	if status == StatusPublished {
+	return clonePackage(p), nil
+}
+
+func (m *MemoryRepository) SetChannel(_ context.Context, appID, version, channel string, active bool, actorSub, actorName string, now time.Time) (*Package, error) {
+	if !ValidChannel(channel) {
+		return nil, fmt.Errorf("invalid channel %q", channel)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.packages[memKey(appID, version)]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	now = now.UTC()
+	has := p.HasChannel(channel)
+	changed := false
+	auditKind := AuditChannelPublish
+	if active {
+		auditKind = AuditChannelPublish
+		if !has {
+			p.Channels = append(p.Channels, channel)
+			sort.Strings(p.Channels)
+			changed = true
+		}
+		if p.Status != StatusPublished {
+			changed = true
+		}
+		p.Status = StatusPublished
 		if p.PublishedAt == nil {
-			t := now.UTC()
+			t := now
 			p.PublishedAt = &t
 		}
+	} else {
+		auditKind = AuditChannelUnpublish
+		if has {
+			next := p.Channels[:0]
+			for _, c := range p.Channels {
+				if c != channel {
+					next = append(next, c)
+				}
+			}
+			p.Channels = next
+			changed = true
+		}
+		if changed {
+			if len(p.Channels) > 0 {
+				p.Status = StatusPublished
+			} else {
+				p.Status = StatusUnpublished
+			}
+		}
+	}
+	if changed {
+		p.UpdatedAt = now
+		m.appendAuditLocked(AuditEvent{Kind: auditKind, AppID: appID, Version: version, Channel: channel, ActorSub: actorSub, ActorName: actorName, CreatedAt: now})
 	}
 	return clonePackage(p), nil
+}
+
+func (m *MemoryRepository) appendAuditLocked(ev AuditEvent) {
+	m.nextAudit++
+	ev.ID = m.nextAudit
+	m.audit = append(m.audit, ev)
+}
+
+func (m *MemoryRepository) ListPublishedChannel(_ context.Context, channel string) ([]Package, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Package, 0)
+	for _, p := range m.packages {
+		if p.Status == StatusPublished && p.HasChannel(channel) {
+			out = append(out, *clonePackage(p))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AppID != out[j].AppID {
+			return out[i].AppID < out[j].AppID
+		}
+		return out[i].Version < out[j].Version
+	})
+	return out, nil
+}
+
+func (m *MemoryRepository) ListChannels(_ context.Context, appID, version string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.packages[memKey(appID, version)]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return append([]string{}, p.Channels...), nil
+}
+
+func (m *MemoryRepository) UpdateMetadata(_ context.Context, appID, version, notes string, categories []string, actorSub, actorName string, now time.Time) (*Package, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.packages[memKey(appID, version)]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	now = now.UTC()
+	changed := p.ReleaseNotes != notes || stringsJoin(p.Categories) != stringsJoin(categories)
+	p.ReleaseNotes = notes
+	p.Categories = append([]string{}, categories...)
+	if changed {
+		p.UpdatedAt = now
+		m.appendAuditLocked(AuditEvent{Kind: AuditMetadataUpdate, AppID: appID, Version: version, ActorSub: actorSub, ActorName: actorName, CreatedAt: now})
+	}
+	return clonePackage(p), nil
+}
+
+func (m *MemoryRepository) ListAudit(_ context.Context, appID, version string, limit int) ([]AuditEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	out := make([]AuditEvent, 0)
+	for i := len(m.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		ev := m.audit[i]
+		if appID != "" && ev.AppID != appID {
+			continue
+		}
+		if version != "" && ev.Version != version {
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out, nil
 }
 
 func (m *MemoryRepository) List(_ context.Context, publisherID string, all bool, status string) ([]Package, error) {
@@ -421,7 +834,7 @@ func (m *MemoryRepository) List(_ context.Context, publisherID string, all bool,
 }
 
 func (m *MemoryRepository) ListPublished(ctx context.Context) ([]Package, error) {
-	return m.List(ctx, "", true, StatusPublished)
+	return m.ListPublishedChannel(ctx, ChannelProd)
 }
 
 func sortPackages(out []Package) {

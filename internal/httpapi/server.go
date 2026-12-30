@@ -14,7 +14,9 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,11 +47,15 @@ type Server struct {
 	auth  Authenticator
 	now   func() time.Time
 
-	mu               sync.Mutex
-	catalogBytes     []byte
-	catalogCreatedAt string
-	deltasBytes      []byte
-	deltasCreatedAt  string
+	mu              sync.Mutex
+	catalogs        map[string]*catalogCache
+	deltasBytes     []byte
+	deltasCreatedAt string
+}
+
+type catalogCache struct {
+	bytes     []byte
+	createdAt string
 }
 
 // NewServer wires the API handlers.
@@ -57,7 +63,8 @@ func NewServer(cfg config.Config, repo market.Repository, store *storage.FS, aut
 	if repo == nil || store == nil || authenticator == nil {
 		return nil, errors.New("repository, storage and authenticator are required")
 	}
-	return &Server{cfg: cfg, repo: repo, store: store, auth: authenticator, now: time.Now}, nil
+	return &Server{cfg: cfg, repo: repo, store: store, auth: authenticator,
+		catalogs: make(map[string]*catalogCache), now: time.Now}, nil
 }
 
 // SetNow overrides the clock (tests).
@@ -143,6 +150,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleApp(w, r, appID)
+	case path == "/api/v1/marketplace/admin/audit":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleAuditList(w, r)
 	case path == "/api/v1/marketplace/packages":
 		switch r.Method {
 		case http.MethodPost:
@@ -162,19 +174,44 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			s.handlePackageDetail(w, r, parts[0], parts[1])
 		case 3:
-			if !s.requireMethod(w, r, http.MethodPost) {
-				return
-			}
 			switch parts[2] {
 			case "publish":
+				if !s.requireMethod(w, r, http.MethodPost) {
+					return
+				}
 				s.handlePublish(w, r, parts[0], parts[1], true)
 			case "unpublish":
+				if !s.requireMethod(w, r, http.MethodPost) {
+					return
+				}
 				s.handlePublish(w, r, parts[0], parts[1], false)
 			case "deltas":
+				if !s.requireMethod(w, r, http.MethodPost) {
+					return
+				}
 				s.handleDeltaUpload(w, r, parts[0], parts[1])
+			case "metadata":
+				if !s.requireMethod(w, r, http.MethodPut) {
+					return
+				}
+				s.handleMetadataUpdate(w, r, parts[0], parts[1])
+			case "channels":
+				if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+					return
+				}
+				s.handleChannelsGet(w, r, parts[0], parts[1])
 			default:
 				writeError(w, http.StatusNotFound, "not_found", "not found")
 			}
+		case 5:
+			if parts[2] != "channels" || (parts[4] != "publish" && parts[4] != "unpublish") {
+				writeError(w, http.StatusNotFound, "not_found", "not found")
+				return
+			}
+			if !s.requireMethod(w, r, http.MethodPost) {
+				return
+			}
+			s.handleChannelPublish(w, r, parts[0], parts[1], parts[3], parts[4] == "publish")
 		default:
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 		}
@@ -258,10 +295,16 @@ func (s *Server) servePortalPage(w http.ResponseWriter, r *http.Request, name st
 
 func (s *Server) catalogHasApp(ctx context.Context, appID string) bool {
 	s.mu.Lock()
-	if len(s.catalogBytes) == 0 {
-		_ = s.rebuildCatalogLocked(ctx)
+	entry := s.catalogs[market.ChannelProd]
+	if entry == nil || len(entry.bytes) == 0 {
+		if err := s.rebuildCatalogLocked(ctx); err == nil {
+			entry = s.catalogs[market.ChannelProd]
+		}
 	}
-	body := append([]byte(nil), s.catalogBytes...)
+	var body []byte
+	if entry != nil {
+		body = append([]byte(nil), entry.bytes...)
+	}
 	s.mu.Unlock()
 	if len(body) == 0 {
 		return false
@@ -374,15 +417,30 @@ func (s *Server) handleStore(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+	if channel == "" {
+		channel = market.ChannelProd
+	}
+	if !market.ValidChannel(channel) {
+		writeError(w, http.StatusBadRequest, "invalid_channel", "channel must be dev, beta or prod")
+		return
+	}
 	s.mu.Lock()
-	if len(s.catalogBytes) == 0 {
+	entry := s.catalogs[channel]
+	if entry == nil || len(entry.bytes) == 0 {
 		if err := s.rebuildCatalogLocked(r.Context()); err != nil {
 			s.mu.Unlock()
 			writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
 			return
 		}
+		entry = s.catalogs[channel]
 	}
-	body := append([]byte(nil), s.catalogBytes...)
+	if entry == nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
+		return
+	}
+	body := append([]byte(nil), entry.bytes...)
 	s.mu.Unlock()
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:]) + `"`
@@ -432,6 +490,15 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request, appID string)
 		}
 		if p.IconURL != "" {
 			entry["icon_url"] = p.IconURL
+		}
+		if p.ReleaseNotes != "" {
+			entry["release_notes"] = p.ReleaseNotes
+		}
+		if len(p.Categories) > 0 {
+			entry["categories"] = p.Categories
+		}
+		if p.PublisherName != "" {
+			entry["publisher_name"] = p.PublisherName
 		}
 		versions = append(versions, entry)
 	}
@@ -484,6 +551,17 @@ func (s *Server) packageDTO(p *market.Package) map[string]any {
 	}
 	if p.PublishedAt != nil {
 		m["published_at"] = p.PublishedAt.UTC().Format(time.RFC3339)
+	}
+	channels := append([]string{}, p.Channels...)
+	if channels == nil {
+		channels = []string{}
+	}
+	m["channels"] = channels
+	if p.ReleaseNotes != "" {
+		m["release_notes"] = p.ReleaseNotes
+	}
+	if len(p.Categories) > 0 {
+		m["categories"] = p.Categories
 	}
 	return m
 }
@@ -890,7 +968,7 @@ func (s *Server) handlePackageDetail(w http.ResponseWriter, r *http.Request, app
 		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
 		return
 	}
-	if p.Status != market.StatusPublished {
+	if p.Status != market.StatusPublished || !p.HasChannel(market.ChannelProd) {
 		tok := bearer(r)
 		if tok == "" {
 			writeError(w, http.StatusNotFound, "not_found", "package not found")
@@ -950,6 +1028,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup()
 	found := false
+	releaseNotesRaw := ""
+	categoriesRaw := ""
+	categoriesSet := false
 	for {
 		part, perr := mr.NextPart()
 		if perr == io.EOF {
@@ -984,6 +1065,25 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			tempPath = path
+		} else if part.FormName() == "release_notes" {
+			data, rerr := io.ReadAll(io.LimitReader(part, 16*1024))
+			_ = part.Close()
+			if rerr != nil {
+				cleanup()
+				writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
+				return
+			}
+			releaseNotesRaw = string(data)
+		} else if part.FormName() == "categories" {
+			data, rerr := io.ReadAll(io.LimitReader(part, 4096))
+			_ = part.Close()
+			if rerr != nil {
+				cleanup()
+				writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
+				return
+			}
+			categoriesRaw = string(data)
+			categoriesSet = true
 		} else {
 			_, _ = io.Copy(io.Discard, io.LimitReader(part, 64*1024))
 			_ = part.Close()
@@ -993,6 +1093,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		cleanup()
 		writeError(w, http.StatusBadRequest, "bad_request", "missing file part")
 		return
+	}
+	releaseNotes, okNotes := normalizeReleaseNotes(releaseNotesRaw)
+	categories, okCats := normalizeCategories(parseCategoryCSV(categoriesRaw))
+	if !okNotes || !okCats {
+		cleanup()
+		writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid release notes or categories")
+		return
+	}
+	if !categoriesSet && categoriesRaw == "" {
+		categories = nil
 	}
 
 	res, gerr := gpk.VerifyFile(tempPath, gpk.Options{
@@ -1073,6 +1183,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		Status:        market.StatusDraft,
 		StoragePath:   relGpk,
 		IconPath:      relIcon,
+		ReleaseNotes:  releaseNotes,
+		Categories:    categories,
 	}
 	created, ierr := s.repo.Insert(ctx, pkg)
 	if ierr != nil {
@@ -1104,7 +1216,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "package_conflict", "a different package already exists for this app_id/version")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"ok":           true,
 		"app_id":       pkg.AppID,
 		"version":      pkg.Version,
@@ -1115,10 +1227,162 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		"duplicate":    false,
 		"filename":     pkg.AppID + "-" + pkg.Version + ".gpk",
 		"download_url": s.packageURL(pkg),
-	})
+	}
+	if pkg.ReleaseNotes != "" {
+		resp["release_notes"] = pkg.ReleaseNotes
+	}
+	if len(pkg.Categories) > 0 {
+		resp["categories"] = pkg.Categories
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request, appID, version string, publish bool) {
+	// Legacy S117 endpoint: publish/unpublish the prod channel.
+	s.handleChannelPublish(w, r, appID, version, market.ChannelProd, publish)
+}
+
+func (s *Server) channelCatalogURL(channel string) string {
+	if channel == market.ChannelProd {
+		return s.catalogURL()
+	}
+	return s.catalogURL() + "?channel=" + channel
+}
+
+func (s *Server) handleChannelPublish(w http.ResponseWriter, r *http.Request, appID, version, channel string, publish bool) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	if !market.ValidChannel(channel) {
+		writeError(w, http.StatusBadRequest, "invalid_channel", "channel must be dev, beta or prod")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx := r.Context()
+	pkg, err := s.repo.Get(ctx, appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if !id.Admin && id.Subject != pkg.PublisherID {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
+		return
+	}
+	updated, err := s.repo.SetChannel(ctx, appID, version, channel, publish, id.Subject, id.Name, s.now().UTC())
+	if err != nil {
+		if errors.Is(err, market.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "package not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "cannot update package channel")
+		return
+	}
+	if err := s.rebuildCatalogLocked(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
+		return
+	}
+	if err := s.rebuildDeltasLocked(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "delta index generation failed")
+		return
+	}
+	resp := map[string]any{
+		"ok":          true,
+		"app_id":      updated.AppID,
+		"version":     updated.Version,
+		"status":      updated.Status,
+		"channel":     channel,
+		"channels":    updated.Channels,
+		"catalog_url": s.channelCatalogURL(channel),
+	}
+	if publish {
+		if entry := s.catalogs[channel]; entry != nil {
+			resp["generated_at"] = entry.createdAt
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleChannelsGet(w http.ResponseWriter, r *http.Request, appID, version string) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	pkg, err := s.repo.Get(r.Context(), appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if !id.Admin && id.Subject != pkg.PublisherID {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
+		return
+	}
+	channels := append([]string{}, pkg.Channels...)
+	if channels == nil {
+		channels = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "app_id": pkg.AppID, "version": pkg.Version,
+		"status": pkg.Status, "channels": channels,
+	})
+}
+
+func normalizeReleaseNotes(raw string) (string, bool) {
+	notes := strings.TrimSpace(raw)
+	if len(notes) > 4000 {
+		return "", false
+	}
+	for _, r := range notes {
+		if r == '\n' || r == '\t' {
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	return notes, true
+}
+
+var categorySlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
+
+func normalizeCategories(raw []string) ([]string, bool) {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		slug := strings.TrimSpace(item)
+		if slug == "" {
+			continue
+		}
+		if !categorySlugRe.MatchString(slug) || seen[slug] {
+			return nil, false
+		}
+		seen[slug] = true
+		out = append(out, slug)
+	}
+	if len(out) > 8 {
+		return nil, false
+	}
+	sort.Strings(out)
+	return out, true
+}
+
+func parseCategoryCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return strings.Split(raw, ",")
+}
+
+func (s *Server) handleMetadataUpdate(w http.ResponseWriter, r *http.Request, appID, version string) {
 	id, ok := s.requireIdentity(w, r)
 	if !ok {
 		return
@@ -1139,80 +1403,113 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request, appID, ve
 		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
 		return
 	}
-	want := market.StatusUnpublished
-	if publish {
-		want = market.StatusPublished
+	var body struct {
+		ReleaseNotes *string  `json:"release_notes"`
+		Categories   []string `json:"categories"`
 	}
-	if pkg.Status != want {
-		pkg, err = s.repo.UpdateStatus(ctx, appID, version, want, s.now().UTC())
-		if err != nil {
-			if errors.Is(err, market.ErrNotFound) {
-				writeError(w, http.StatusNotFound, "not_found", "package not found")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "internal", "cannot update package status")
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid metadata body")
+		return
+	}
+	notes := pkg.ReleaseNotes
+	if body.ReleaseNotes != nil {
+		notes = *body.ReleaseNotes
+	}
+	cats := pkg.Categories
+	if body.Categories != nil {
+		cats = body.Categories
+	}
+	notes, okNotes := normalizeReleaseNotes(notes)
+	cats, okCats := normalizeCategories(cats)
+	if !okNotes || !okCats {
+		writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid release notes or categories")
+		return
+	}
+	updated, err := s.repo.UpdateMetadata(ctx, appID, version, notes, cats, id.Subject, id.Name, s.now().UTC())
+	if err != nil {
+		if errors.Is(err, market.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "package not found")
 			return
 		}
-	}
-	if err := s.rebuildCatalogLocked(ctx); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "catalog generation failed")
+		writeError(w, http.StatusInternalServerError, "internal", "cannot update metadata")
 		return
 	}
-	if err := s.rebuildDeltasLocked(ctx); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "delta index generation failed")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "package": s.packageDTO(updated)})
+}
+
+func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
 		return
 	}
-	resp := map[string]any{
-		"ok":           true,
-		"app_id":       pkg.AppID,
-		"version":      pkg.Version,
-		"status":       pkg.Status,
-		"catalog_url":  s.catalogURL(),
-		"generated_at": s.catalogCreatedAt,
+	if !id.Admin {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "admin role required")
+		return
 	}
-	if publish {
-		writeJSON(w, http.StatusOK, resp)
-	} else {
-		delete(resp, "generated_at")
-		writeJSON(w, http.StatusOK, resp)
+	limit := 100
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 200 {
+			writeError(w, http.StatusBadRequest, "bad_request", "limit must be 1..200")
+			return
+		}
+		limit = n
 	}
+	events, err := s.repo.ListAudit(r.Context(), r.URL.Query().Get("app_id"), r.URL.Query().Get("version"), limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	out := make([]map[string]any, 0, len(events))
+	for _, ev := range events {
+		m := map[string]any{
+			"id": ev.ID, "kind": ev.Kind, "app_id": ev.AppID, "version": ev.Version,
+			"channel": ev.Channel, "actor_sub": ev.ActorSub, "actor_name": ev.ActorName,
+			"detail": ev.Detail, "created_at": ev.CreatedAt.UTC().Format(time.RFC3339),
+		}
+		out = append(out, m)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "events": out})
 }
 
 func (s *Server) rebuildCatalogLocked(ctx context.Context) error {
-	pkgs, err := s.repo.ListPublished(ctx)
-	if err != nil {
-		return err
-	}
-	items := make([]catalog.Item, 0, len(pkgs))
-	for i := range pkgs {
-		p := &pkgs[i]
-		it := catalog.Item{
-			AppID:       p.AppID,
-			Type:        p.Type,
-			Version:     p.Version,
-			Size:        p.SizeBytes,
-			SHA256:      p.SHA256,
-			URL:         s.packageURL(p),
-			MinAPI:      p.MinAPI,
-			Name:        p.Name,
-			Description: p.Description,
-			IconURL:     p.IconURL,
-		}
-		items = append(items, it)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].AppID != items[j].AppID {
-			return items[i].AppID < items[j].AppID
-		}
-		return items[i].Version < items[j].Version
-	})
 	generatedAt := catalog.Timestamp(s.now())
-	body, _, err := catalog.BuildSigned(s.cfg.StoreID, generatedAt, items, s.cfg.StoreKey)
-	if err != nil {
-		return err
+	for _, channel := range market.Channels {
+		pkgs, err := s.repo.ListPublishedChannel(ctx, channel)
+		if err != nil {
+			return err
+		}
+		items := make([]catalog.Item, 0, len(pkgs))
+		for i := range pkgs {
+			p := &pkgs[i]
+			it := catalog.Item{
+				AppID:       p.AppID,
+				Type:        p.Type,
+				Version:     p.Version,
+				Size:        p.SizeBytes,
+				SHA256:      p.SHA256,
+				URL:         s.packageURL(p),
+				MinAPI:      p.MinAPI,
+				Name:        p.Name,
+				Description: p.Description,
+				IconURL:     p.IconURL,
+			}
+			items = append(items, it)
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].AppID != items[j].AppID {
+				return items[i].AppID < items[j].AppID
+			}
+			return items[i].Version < items[j].Version
+		})
+		body, _, err := catalog.BuildSigned(s.cfg.StoreID, generatedAt, items, s.cfg.StoreKey)
+		if err != nil {
+			return err
+		}
+		s.catalogs[channel] = &catalogCache{bytes: body, createdAt: generatedAt}
 	}
-	s.catalogBytes = body
-	s.catalogCreatedAt = generatedAt
 	return nil
 }
 

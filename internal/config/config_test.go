@@ -19,7 +19,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		cfg.PublicBaseURL != "http://localhost:8080" || cfg.StoreID != "official" ||
 		cfg.StoreName != "PlayOS Store" || cfg.MaxUploadBytes != 1024*1024*1024 ||
 		cfg.MaxAPIVersion != 1 || len(cfg.AllowedPublicKeys) != 1 ||
-		len(cfg.Clients) != 2 || len(cfg.Architectures) != 1 || cfg.Architectures[0] != "x86_64" {
+		len(cfg.Clients) != 3 || len(cfg.Architectures) != 1 || cfg.Architectures[0] != "x86_64" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	if cfg.StoreKeyFingerprint == "" || len(cfg.StorePublicKey) != ed25519.PublicKeySize {

@@ -32,7 +32,7 @@ The historical `.play` extension is superseded by **`.gpk`**.
 5. **Trust.** Verify package signatures; respect permissions and the trust
    model.
 
-## Implemented surface (Sprint 117)
+## Implemented surface (Sprint 117, extended by Sprint 126)
 
 - **Service:** `cmd/marketplaced` + `internal/{config,auth,keys,canonical,catalog,gpk,
   storage,market,httpapi,ed25519stream}` implement the API-first marketplace (upload/
@@ -55,6 +55,12 @@ The historical `.play` extension is superseded by **`.gpk`**.
 - **Publisher tooling:** `playos publish --store <http(s)-url> --token <t>` lives in
   `playos-tools/sdk/py/playos_cli/store.py` (Sprint 117); device store worker/client
   (`playos-store-worker`) and shell Store screens are Sprints 24/119.
+- **Channels and metadata (Sprint 126):** migration `0003_release_channels.sql` adds
+  `package_channels` (`dev`/`beta`/`prod`), `packages.release_notes`/`categories` and
+  `marketplace_audit`; endpoints `.../channels/{channel}/publish|unpublish`,
+  `GET .../channels`, `PUT .../metadata`, `GET admin/audit`; `catalog.json?channel=`
+  serves signed per-channel `catalog-v1` documents (official default stays prod-only);
+  `PLAYOS_MARKETPLACE_CLIENTS` default is `playos-web,playos-publisher,playos-cli`.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
   builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
   uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`
