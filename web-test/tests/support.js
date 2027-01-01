@@ -6,6 +6,11 @@ const PORT = process.env.PORT || "8142";
 const BASE = `http://127.0.0.1:${PORT}`;
 const APP_HTML = fs.readFileSync(path.resolve(__dirname, "../../web/app.html"), "utf8");
 const CATALOG_FIXTURE = fs.readFileSync(path.resolve(__dirname, "../fixtures/catalog.json"), "utf8");
+const META_FIXTURE = fs.readFileSync(path.resolve(__dirname, "../fixtures/meta.json"), "utf8");
+const APP_DETAIL_FIXTURE = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "../fixtures/app-detail.json"), "utf8")
+);
+const META_DOC = JSON.parse(META_FIXTURE);
 
 function newState(overrides) {
   return Object.assign(
@@ -87,6 +92,50 @@ async function installRoutes(page, state) {
   };
   await page.route("**/fixture-catalog.json", catalogHandler);
   await page.route("**/api/v1/marketplace/catalog.json", catalogHandler);
+
+  // Sprint 146: unsigned metadata index and app detail view.
+  await page.route("**/api/v1/marketplace/meta.json", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: META_FIXTURE,
+    });
+  });
+  await page.route("**/api/v1/marketplace/apps/*", async (route) => {
+    const url = new URL(route.request().url());
+    const id = decodeURIComponent(url.pathname.split("/").pop() || "");
+    if (id === APP_DETAIL_FIXTURE.app_id) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(APP_DETAIL_FIXTURE),
+      });
+      return;
+    }
+    const entry = META_DOC.apps && META_DOC.apps[id];
+    if (entry) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          app_id: id,
+          metadata: {
+            publisher: entry.publisher || "",
+            categories: entry.categories || [],
+            updated_at: entry.updated_at || "",
+          },
+          versions: [],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: { code: "not_found", message: "app not found" } }),
+    });
+  });
 
   await page.route("**/app/com.example.app00", async (route) => {
     await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: APP_HTML });

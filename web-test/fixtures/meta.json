@@ -1,0 +1,307 @@
+{
+  "ok": true,
+  "generated_at": "2027-01-02T00:00:00Z",
+  "apps": {
+    "com.example.app00": {
+      "name": "App 00",
+      "type": "game",
+      "description": "Example app number 0 alpha special updated",
+      "publisher": "Example Studio",
+      "categories": [
+        "puzzle",
+        "arcade"
+      ],
+      "updated_at": "2027-01-02T00:00:00Z"
+    },
+    "com.example.app01": {
+      "name": "App 01",
+      "type": "game",
+      "description": "Example app number 1",
+      "publisher": "Example Studio",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2027-01-01T12:00:00Z"
+    },
+    "com.example.app02": {
+      "name": "App 02",
+      "type": "game",
+      "description": "Example app number 2",
+      "publisher": "Example Studio",
+      "categories": [
+        "puzzle"
+      ],
+      "updated_at": "2027-01-01T00:00:00Z"
+    },
+    "com.example.app03": {
+      "name": "App 03",
+      "type": "game",
+      "description": "Example app number 3",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app04": {
+      "name": "App 04",
+      "type": "game",
+      "description": "Example app number 4",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app05": {
+      "name": "App 05",
+      "type": "theme",
+      "description": "Example app number 5",
+      "publisher": "Example Labs",
+      "categories": [
+        "theme"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app06": {
+      "name": "App 06",
+      "type": "game",
+      "description": "Example app number 6",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app07": {
+      "name": "App 07",
+      "type": "game",
+      "description": "Example app number 7",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app08": {
+      "name": "App 08",
+      "type": "game",
+      "description": "Example app number 8",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app09": {
+      "name": "App 09",
+      "type": "game",
+      "description": "Example app number 9",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app10": {
+      "name": "App 10",
+      "type": "theme",
+      "description": "Example app number 10",
+      "publisher": "Example Labs",
+      "categories": [
+        "theme"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app11": {
+      "name": "App 11",
+      "type": "game",
+      "description": "Example app number 11",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app12": {
+      "name": "App 12",
+      "type": "game",
+      "description": "Example app number 12",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app13": {
+      "name": "App 13",
+      "type": "game",
+      "description": "Example app number 13",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app14": {
+      "name": "App 14",
+      "type": "game",
+      "description": "Example app number 14",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app15": {
+      "name": "App 15",
+      "type": "theme",
+      "description": "Example app number 15",
+      "publisher": "Example Labs",
+      "categories": [
+        "theme"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app16": {
+      "name": "App 16",
+      "type": "game",
+      "description": "Example app number 16",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app17": {
+      "name": "App 17",
+      "type": "game",
+      "description": "Example app number 17",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app18": {
+      "name": "App 18",
+      "type": "game",
+      "description": "Example app number 18",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app19": {
+      "name": "App 19",
+      "type": "game",
+      "description": "Example app number 19",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app20": {
+      "name": "App 20",
+      "type": "theme",
+      "description": "Example app number 20",
+      "publisher": "Example Labs",
+      "categories": [
+        "theme"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app21": {
+      "name": "App 21",
+      "type": "game",
+      "description": "Example app number 21",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app22": {
+      "name": "App 22",
+      "type": "game",
+      "description": "Example app number 22",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app23": {
+      "name": "App 23",
+      "type": "game",
+      "description": "Example app number 23",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app24": {
+      "name": "App 24",
+      "type": "game",
+      "description": "Example app number 24",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app25": {
+      "name": "App 25",
+      "type": "theme",
+      "description": "Example app number 25",
+      "publisher": "Example Labs",
+      "categories": [
+        "theme"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app26": {
+      "name": "App 26",
+      "type": "game",
+      "description": "Example app number 26",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app27": {
+      "name": "App 27",
+      "type": "game",
+      "description": "Example app number 27",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app28": {
+      "name": "App 28",
+      "type": "game",
+      "description": "Example app number 28",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    },
+    "com.example.app29": {
+      "name": "App 29",
+      "type": "game",
+      "description": "Example app number 29",
+      "publisher": "Example Labs",
+      "categories": [
+        "arcade"
+      ],
+      "updated_at": "2026-12-20T00:00:00Z"
+    }
+  }
+}

@@ -68,6 +68,18 @@ jobs:
           npx playwright install --with-deps chromium
           npx playwright test
 
+      - name: portal Lighthouse budgets (Sprint 146)
+        working-directory: web-test
+        run: |
+          python3 serve.py 8142 &
+          for i in $(seq 1 20); do
+            curl -fsS -o /dev/null http://127.0.0.1:8142/ && break
+            sleep 0.5
+          done
+          export CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          npx lhci autorun --config=lighthouserc.json
+          npx lhci autorun --config=lighthouserc.desktop.json
+
   worker-verify:
     runs-on: ubuntu-latest
     steps:

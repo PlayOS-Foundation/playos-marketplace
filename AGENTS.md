@@ -89,6 +89,23 @@ The historical `.play` extension is superseded by **`.gpk`**.
   `PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC` (empty in production) — static HTML carries
   the production `connect-src` only. `portal.js` exports pure helpers on `module.exports`
   for the Node tests and skips boot when there is no DOM.
+  **S146 additions:** server-rendered `/app/<app_id>` head injection (escaped title/description/
+  canonical/OG/Twitter/JSON-LD between `portal-head-start|end` markers in `web/app.html`),
+  `/app.html?id=` 302 redirect, `/app/<id>/og.png` (bounded stdlib PNG, ETag/cache, monogram
+  fallback), `/robots.txt` + `/sitemap.xml`, rich detail from the S145 metadata (publisher,
+  chips, long description, release notes, version history, screenshots lightbox, related rows,
+  install guidance + sideload disclosure; catalog wins on version/size/sha256/url), catalog
+  category chips (`?category=`) + "Recently updated" sort (`?sort=updated`), View Transitions
+  with reduced-motion fallback; asset versions `portal.css?v=7`, `portal.js?v=6`;
+  `web-test/` gains `serve.py`, `lighthouserc.json`/`lighthouserc.desktop.json` (`@lhci/cli`),
+  `tests/detail.spec.js` and fixtures `meta.json`/`app-detail.json`.
+  **S145 additions:** unsigned storefront metadata views — `GET /api/v1/marketplace/meta.json`
+  (prod-published, latest version per app by numeric-segment comparison, ETag/304),
+  extended `GET /api/v1/marketplace/apps/{app_id}` (top-level `metadata` + per-version
+  `channels`/`architecture`) and `PUT /api/v1/marketplace/apps/{app_id}/meta` (owner/admin,
+  partial update, 32 KiB cap, audited as `app_metadata_update`), backed by migration
+  `0004_app_metadata.sql` (`app_metadata` table + `marketplace_audit_kind_check`); signed
+  `catalog-v1` bytes stay unchanged.
   **S143 additions:** `web/assets/tokens.css` (vendored byte-identical copy of
   `playos-foundation/site/assets/tokens.css`, pinned in `web/tools/check-web-tokens.sh`),
   WOFF2-only `@font-face` + font preloads, pointer-gated hover rules and token-based motion

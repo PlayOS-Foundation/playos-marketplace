@@ -1,18 +1,23 @@
 /* PlayOS Store player portal — catalog browse, app detail and PlayOSUniverse
- * sign-in state (Sprint 133, extended by Sprint 142).
+ * sign-in state (Sprint 133, extended by Sprint 142 and Sprint 146).
  *
- * Static, dependency-free. URL query state (?q=&type=&sort=), localStorage
- * catalog cache with ETag revalidation, sessionStorage hand-off between the
- * grid and the detail page, canonical /app/<app_id> URLs, a session-aware
- * account menu with a Publisher link, and store identity from /store.
- * All catalog strings render with textContent and URLs are validated. */
+ * Static, dependency-free. URL query state (?q=&type=&category=&sort=),
+ * localStorage catalog cache with ETag revalidation, sessionStorage hand-off
+ * between the grid and the detail page, canonical /app/<app_id> URLs, a
+ * session-aware account menu with a Publisher link, store identity from
+ * /store, and (Sprint 146) rich app detail from the Sprint 145 metadata
+ * endpoints, category chips, a Recently updated sort, related rows and View
+ * Transitions. All catalog strings render with textContent and URLs are
+ * validated against explicit allowlists. */
 (function () {
   "use strict";
 
   var APP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
   var ALLOWED_STORE_HOSTS = ["store.playos.dev"];
+  var SAFE_IMAGE_HOSTS = ["store.playos.dev"];
+  var CATEGORY_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
   var PAGE_SIZE = 24;
-  var SORTS = ["name", "size"];
+  var SORTS = ["name", "size", "updated"];
   var CACHE_PREFIX = "playos.catalog.v1:";
   var HANDOFF_KEY = "playos.catalog.handoff";
   var BACK_KEY = "playos.catalog.back";
@@ -72,6 +77,114 @@
     return s ? s.charAt(0).toUpperCase() : "?";
   }
 
+  // Screenshot URLs are untrusted publisher metadata: https-only, no credentials,
+  // and restricted to the store's own host or this page's origin (matching the
+  // portal CSP img-src allowlist: 'self' + https://store.playos.dev).
+  function safeScreenshotUrl(raw, pageHost) {
+    if (!raw || typeof raw !== "string") return null;
+    try {
+      var u = new URL(raw);
+      if (u.protocol !== "https:") return null;
+      if (u.username || u.password) return null;
+      var host = String(pageHost || "");
+      if ((host && u.host === host) || SAFE_IMAGE_HOSTS.indexOf(u.hostname) !== -1) return u.href;
+      return null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function safeLinkUrl(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    try {
+      var u = new URL(raw);
+      if (u.protocol !== "https:") return null;
+      if (u.username || u.password) return null;
+      return u.href;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function parseMetaDoc(doc) {
+    if (!doc || typeof doc !== "object" || !doc.apps || typeof doc.apps !== "object") return null;
+    var out = Object.create(null);
+    var keys = Object.keys(doc.apps);
+    for (var i = 0; i < keys.length; i++) {
+      var id = keys[i];
+      if (!APP_ID_RE.test(id)) continue;
+      var raw = doc.apps[id];
+      if (!raw || typeof raw !== "object") continue;
+      var cats = [];
+      if (Array.isArray(raw.categories)) {
+        for (var j = 0; j < raw.categories.length; j++) {
+          var c = raw.categories[j];
+          if (typeof c === "string" && CATEGORY_RE.test(c)) cats.push(c);
+        }
+      }
+      out[id] = {
+        name: typeof raw.name === "string" ? raw.name : "",
+        type: typeof raw.type === "string" ? raw.type : "",
+        description: typeof raw.description === "string" ? raw.description : "",
+        publisher: typeof raw.publisher === "string" ? raw.publisher : "",
+        categories: cats,
+        updated_at: typeof raw.updated_at === "string" ? raw.updated_at : ""
+      };
+    }
+    return out;
+  }
+
+  function parseAppDetail(doc) {
+    if (!doc || typeof doc !== "object") return null;
+    var meta = (doc.metadata && typeof doc.metadata === "object") ? doc.metadata : {};
+    var details = {
+      publisher: typeof meta.publisher === "string" ? meta.publisher : "",
+      categories: [],
+      long_description: typeof meta.long_description === "string" ? meta.long_description : "",
+      homepage: typeof meta.homepage === "string" ? meta.homepage : "",
+      license: typeof meta.license === "string" ? meta.license : "",
+      screenshots: [],
+      updated_at: typeof meta.updated_at === "string" ? meta.updated_at : "",
+      versions: []
+    };
+    if (Array.isArray(meta.categories)) {
+      for (var i = 0; i < meta.categories.length; i++) {
+        if (typeof meta.categories[i] === "string" && CATEGORY_RE.test(meta.categories[i])) {
+          details.categories.push(meta.categories[i]);
+        }
+      }
+    }
+    if (Array.isArray(meta.screenshots)) {
+      for (var j = 0; j < meta.screenshots.length; j++) {
+        if (typeof meta.screenshots[j] === "string") details.screenshots.push(meta.screenshots[j]);
+      }
+    }
+    if (Array.isArray(doc.versions)) {
+      for (var k = 0; k < doc.versions.length; k++) {
+        var v = doc.versions[k];
+        if (!v || typeof v !== "object" || typeof v.version !== "string") continue;
+        var channels = [];
+        if (Array.isArray(v.channels)) {
+          for (var m = 0; m < v.channels.length; m++) {
+            if (typeof v.channels[m] === "string") channels.push(v.channels[m]);
+          }
+        }
+        details.versions.push({
+          version: v.version,
+          type: typeof v.type === "string" ? v.type : "",
+          size: Number(v.size) || 0,
+          sha256: typeof v.sha256 === "string" ? v.sha256 : "",
+          min_api: v.min_api,
+          published_at: typeof v.published_at === "string" ? v.published_at : "",
+          release_notes: typeof v.release_notes === "string" ? v.release_notes : "",
+          channels: channels,
+          architecture: typeof v.architecture === "string" ? v.architecture : ""
+        });
+      }
+    }
+    return details;
+  }
+
   function fnv1a(text) {
     var hash = 0x811c9dc5;
     for (var i = 0; i < text.length; i++) {
@@ -126,7 +239,7 @@
     return a.app_id.localeCompare(b.app_id);
   }
 
-  function sortItems(items, sort) {
+  function sortItems(items, sort, meta) {
     var copy = items.slice();
     if (sort === "size") {
       copy.sort(function (a, b) {
@@ -135,35 +248,52 @@
         if (as !== bs) return as - bs;
         return nameCompare(a, b);
       });
+    } else if (sort === "updated" && meta) {
+      copy.sort(function (a, b) {
+        var ma = meta[a.app_id] || {};
+        var mb = meta[b.app_id] || {};
+        var ta = Date.parse(ma.updated_at || "") || 0;
+        var tb = Date.parse(mb.updated_at || "") || 0;
+        if (tb !== ta) return tb - ta;
+        return nameCompare(a, b);
+      });
     } else {
       copy.sort(nameCompare);
     }
     return copy;
   }
 
-  function computeVisible(items, state) {
+  function computeVisible(items, state, meta) {
     var query = String((state && state.q) || "").trim().toLowerCase();
     var type = (state && state.type) || "";
+    var category = (state && state.category) || "";
     var visible = [];
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       if (type && item.type !== type) continue;
+      if (category) {
+        var m = meta && meta[item.app_id];
+        if (!m || !m.categories || m.categories.indexOf(category) === -1) continue;
+      }
       if (query) {
         var haystack = (item.name + " " + item.app_id + " " + item.description).toLowerCase();
         if (haystack.indexOf(query) === -1) continue;
       }
       visible.push(item);
     }
-    return sortItems(visible, state && state.sort);
+    return sortItems(visible, state && state.sort, meta);
   }
 
   function readURLState(search) {
     var params = new URLSearchParams(search || "");
     var sort = params.get("sort");
     if (SORTS.indexOf(sort) === -1) sort = "name";
+    var category = params.get("category") || "";
+    if (!CATEGORY_RE.test(category)) category = "";
     return {
       q: (params.get("q") || "").trim(),
       type: params.get("type") || "",
+      category: category,
       sort: sort
     };
   }
@@ -172,6 +302,7 @@
     var params = new URLSearchParams(search || "");
     if (state.q) params.set("q", state.q); else params.delete("q");
     if (state.type) params.set("type", state.type); else params.delete("type");
+    if (state.category) params.set("category", state.category); else params.delete("category");
     if (state.sort && state.sort !== "name") params.set("sort", state.sort); else params.delete("sort");
     var qs = params.toString();
     return (pathname || "/") + (qs ? "?" + qs : "");
@@ -339,6 +470,80 @@
         };
       });
     });
+  }
+
+  /* ---------- unsigned metadata + transitions (Sprint 146) ---------- */
+
+  function metaUrl() {
+    return "/api/v1/marketplace/meta.json";
+  }
+
+  function appApiUrl(id) {
+    return "/api/v1/marketplace/apps/" + encodeURIComponent(id);
+  }
+
+  function fetchMetaIndex() {
+    if (typeof fetch !== "function") return Promise.resolve(null);
+    return fetch(metaUrl(), {
+      method: "GET",
+      headers: { "Accept": "application/json" },
+      cache: "no-store"
+    }).then(function (res) {
+      if (!res.ok) throw new Error("meta " + res.status);
+      return res.json();
+    }).then(function (doc) {
+      return parseMetaDoc(doc);
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function fetchAppDetail(appId) {
+    if (typeof fetch !== "function") return Promise.resolve(null);
+    return fetch(appApiUrl(appId), {
+      method: "GET",
+      headers: { "Accept": "application/json" },
+      cache: "no-store"
+    }).then(function (res) {
+      if (!res.ok) throw new Error("app " + res.status);
+      return res.json();
+    }).then(function (doc) {
+      return parseAppDetail(doc);
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function supportsViewTransitions() {
+    return typeof document !== "undefined" && typeof document.startViewTransition === "function";
+  }
+
+  function withViewTransition(fn) {
+    if (!supportsViewTransitions() || prefersReducedMotion()) {
+      fn();
+      return;
+    }
+    try {
+      document.startViewTransition(fn);
+    } catch (err) {
+      fn();
+    }
+  }
+
+  function catalogHref(params) {
+    var qs = new URLSearchParams();
+    var p = params || {};
+    for (var k in p) {
+      if (Object.prototype.hasOwnProperty.call(p, k) && p[k]) qs.set(k, p[k]);
+    }
+    var catalog = previewCatalog();
+    if (catalog) qs.set("catalog", catalog);
+    var q = qs.toString();
+    return "/" + (q ? "?" + q : "");
   }
 
   /* ---------- store identity ---------- */
@@ -664,6 +869,7 @@
     var sortSelect = document.getElementById("sort-select");
     var count = document.getElementById("result-count");
     var loadMore = document.getElementById("load-more");
+    var chipsHost = document.getElementById("category-chips");
     if (!gridHost) return;
 
     try {
@@ -676,10 +882,72 @@
     var loaded = false;
     var typesFilled = false;
     var firstRenderPending = true;
+    var metaIndex = null;
+    var chipsKey = "";
+    var metaPromise = null;
+
+    function availableCategories() {
+      if (!metaIndex) return [];
+      var seen = {};
+      var out = [];
+      for (var i = 0; i < allItems.length; i++) {
+        var m = metaIndex[allItems[i].app_id];
+        if (!m || !m.categories) continue;
+        for (var j = 0; j < m.categories.length; j++) {
+          var c = m.categories[j];
+          if (!seen[c]) { seen[c] = true; out.push(c); }
+        }
+      }
+      out.sort();
+      return out;
+    }
+
+    function addChip(label, value) {
+      var btn = el("button", "chip", label);
+      btn.type = "button";
+      btn.setAttribute("data-category", value);
+      btn.setAttribute("aria-pressed", "false");
+      btn.addEventListener("click", function () {
+        state.category = value;
+        visibleCount = PAGE_SIZE;
+        pushURL();
+        renderWithTransition();
+      });
+      chipsHost.appendChild(btn);
+    }
+
+    function syncChips() {
+      if (!chipsHost) return;
+      var cats = availableCategories();
+      var key = cats.join("|");
+      if (key !== chipsKey) {
+        chipsKey = key;
+        chipsHost.textContent = "";
+        if (!cats.length) {
+          chipsHost.hidden = true;
+        } else {
+          chipsHost.hidden = false;
+          addChip("All categories", "");
+          for (var i = 0; i < cats.length; i++) addChip(cats[i], cats[i]);
+        }
+      }
+      var buttons = chipsHost.querySelectorAll(".chip");
+      for (var b = 0; b < buttons.length; b++) {
+        var active = String(state.category || "") === String(buttons[b].getAttribute("data-category") || "");
+        buttons[b].className = active ? "chip active" : "chip";
+        buttons[b].setAttribute("aria-pressed", active ? "true" : "false");
+      }
+    }
 
     function syncControls() {
       if (search) search.value = state.q;
-      if (sortSelect) sortSelect.value = state.sort;
+      if (sortSelect) {
+        var updatedOpt = sortSelect.querySelector('option[value="updated"]');
+        if (updatedOpt) updatedOpt.disabled = !metaIndex;
+        var wantSort = state.sort;
+        if (wantSort === "updated" && !metaIndex) wantSort = "name";
+        sortSelect.value = wantSort;
+      }
       if (typeFilter && (typesFilled || state.type === "")) {
         var found = false;
         for (var i = 0; i < typeFilter.options.length; i++) {
@@ -687,6 +955,29 @@
         }
         typeFilter.value = found ? state.type : "";
       }
+      syncChips();
+    }
+
+    function applyMetaAvailability() {
+      var cats = availableCategories();
+      if (state.category && cats.indexOf(state.category) === -1) {
+        state.category = "";
+        replaceURL();
+      }
+      if (state.sort === "updated" && !metaIndex) {
+        state.sort = "name";
+        replaceURL();
+      }
+      syncControls();
+      if (loaded) render();
+    }
+
+    function loadMeta() {
+      return fetchMetaIndex().then(function (meta) {
+        metaIndex = meta;
+        applyMetaAvailability();
+        return meta;
+      });
     }
 
     function currentURL() {
@@ -736,7 +1027,7 @@
     }
 
     function clearFilters() {
-      state = { q: "", type: "", sort: "name" };
+      state = { q: "", type: "", category: "", sort: "name" };
       visibleCount = PAGE_SIZE;
       syncControls();
       replaceURL();
@@ -745,7 +1036,7 @@
 
     function updateCount(total) {
       if (!count) return;
-      var filtered = !!(state.q || state.type);
+      var filtered = !!(state.q || state.type || state.category);
       count.textContent = filtered
         ? total + " of " + allItems.length + " apps"
         : allItems.length + (allItems.length === 1 ? " app" : " apps");
@@ -755,7 +1046,14 @@
       var link = document.createElement("a");
       link.className = "app-card";
       link.href = appHref(item.app_id);
-      link.addEventListener("click", rememberBeforeLeaving);
+      link.addEventListener("click", function (ev) {
+        rememberBeforeLeaving();
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button > 0) return;
+        if (!isPreview() && !prefersReducedMotion() && supportsViewTransitions()) {
+          var icon = link.querySelector(".app-icon");
+          if (icon) icon.style.viewTransitionName = "app-icon";
+        }
+      });
       var head = el("div", "app-card-head");
       head.appendChild(iconNode(item.name, item.iconUrl, "app-icon"));
       var title = el("div", "app-title");
@@ -776,9 +1074,14 @@
       return link;
     }
 
+    function renderWithTransition() {
+      withViewTransition(render);
+    }
+
     function render() {
       if (!loaded) return;
-      var visible = computeVisible(allItems, state);
+      syncChips();
+      var visible = computeVisible(allItems, state, metaIndex);
       if (visibleCount < PAGE_SIZE) visibleCount = PAGE_SIZE;
       var shown = visible.slice(0, visibleCount);
       updateCount(visible.length);
@@ -886,7 +1189,10 @@
       }
       renderSkeletons(gridHost, 6);
       if (count) count.textContent = "";
-      fetchCatalog("").then(function (res) {
+      // Wait for the metadata index before painting the grid so the category
+      // chip row does not shift the layout after first render (CLS).
+      Promise.all([fetchCatalog(""), metaPromise || Promise.resolve(null)]).then(function (results) {
+        var res = results[0];
         if (res.notModified) return;
         cacheAndApply(url, res);
       }).catch(function () {
@@ -910,16 +1216,17 @@
         state.type = typeFilter.value;
         visibleCount = PAGE_SIZE;
         pushURL();
-        render();
+        renderWithTransition();
       });
     }
     if (sortSelect) {
       sortSelect.addEventListener("change", function () {
         var v = sortSelect.value;
+        if (v === "updated" && !metaIndex) v = "name";
         state.sort = SORTS.indexOf(v) !== -1 ? v : "name";
         visibleCount = PAGE_SIZE;
         pushURL();
-        render();
+        renderWithTransition();
       });
     }
     if (loadMore) {
@@ -941,6 +1248,7 @@
     });
 
     syncControls();
+    metaPromise = loadMeta();
     load();
   }
 
@@ -984,9 +1292,305 @@
     return cell;
   }
 
-  function renderDetail(host, item) {
-    document.title = item.name + " — PlayOS Store";
+  function infoLinkCell(label, url, display) {
+    var cell = el("div", "info-cell");
+    cell.appendChild(el("span", "label", label));
+    var href = safeLinkUrl(url);
+    if (href) {
+      var a = el("a", "value", display || url);
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      cell.appendChild(a);
+    } else {
+      cell.appendChild(el("span", "value", display || url || ""));
+    }
+    return cell;
+  }
+
+  function formatDate(iso) {
+    if (!iso || typeof iso !== "string") return "";
+    return iso.slice(0, 10);
+  }
+
+  function findVersion(versions, want) {
+    if (!Array.isArray(versions)) return null;
+    for (var i = 0; i < versions.length; i++) {
+      if (versions[i].version === want) return versions[i];
+    }
+    return null;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand("copy") ? resolve() : reject(new Error("copy failed"));
+      } catch (err) {
+        reject(err);
+      }
+      document.body.removeChild(area);
+    });
+  }
+
+  function copyButton(text, label) {
+    var btn = el("button", "copy-btn", label || "Copy");
+    btn.type = "button";
+    btn.addEventListener("click", function () {
+      if (!text) return;
+      copyText(text).then(function () {
+        btn.textContent = "Copied";
+        window.setTimeout(function () { btn.textContent = label || "Copy"; }, 1600);
+      }).catch(function () {
+        btn.textContent = "Copy failed";
+        window.setTimeout(function () { btn.textContent = label || "Copy"; }, 1600);
+      });
+    });
+    return btn;
+  }
+
+  /* -- screenshot lightbox (keyboard accessible, focus trap, Escape) -- */
+
+  var lightbox = null;
+
+  function buildLightbox() {
+    if (lightbox) return lightbox;
+    var box = el("div", "lightbox");
+    box.id = "shot-lightbox";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "Screenshot viewer");
+    box.hidden = true;
+    var inner = el("div", "lightbox-inner");
+    var close = el("button", "lightbox-close", "\u00d7");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close screenshot viewer");
+    var img = document.createElement("img");
+    img.className = "lightbox-img";
+    img.alt = "";
+    var cap = el("p", "lightbox-caption");
+    var controls = el("div", "lightbox-controls");
+    var prev = el("button", "lightbox-prev", "\u2039");
+    prev.type = "button";
+    prev.setAttribute("aria-label", "Previous screenshot");
+    var next = el("button", "lightbox-next", "\u203a");
+    next.type = "button";
+    next.setAttribute("aria-label", "Next screenshot");
+    controls.appendChild(prev);
+    controls.appendChild(next);
+    inner.appendChild(close);
+    inner.appendChild(img);
+    inner.appendChild(controls);
+    inner.appendChild(cap);
+    box.appendChild(inner);
+    document.body.appendChild(box);
+
+    var state = { shots: [], index: 0, trigger: null };
+
+    function show(i) {
+      if (!state.shots.length) return;
+      state.index = ((i % state.shots.length) + state.shots.length) % state.shots.length;
+      var shot = state.shots[state.index];
+      img.src = shot.src;
+      img.alt = shot.alt;
+      cap.textContent = shot.alt || "";
+    }
+    function closeBox() {
+      box.hidden = true;
+      img.src = "";
+      var trig = state.trigger;
+      state.trigger = null;
+      if (trig && typeof trig.focus === "function") {
+        try { trig.focus(); } catch (err) { /* ignore */ }
+      }
+    }
+    close.addEventListener("click", closeBox);
+    prev.addEventListener("click", function () { show(state.index - 1); });
+    next.addEventListener("click", function () { show(state.index + 1); });
+    box.addEventListener("click", function (ev) { if (ev.target === box) closeBox(); });
+    box.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { ev.preventDefault(); closeBox(); return; }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); show(state.index - 1); return; }
+      if (ev.key === "ArrowRight") { ev.preventDefault(); show(state.index + 1); return; }
+      if (ev.key === "Tab") {
+        var f = [close, prev, next];
+        var idx = f.indexOf(document.activeElement);
+        ev.preventDefault();
+        if (ev.shiftKey) idx = idx <= 0 ? f.length - 1 : idx - 1;
+        else idx = idx === -1 || idx >= f.length - 1 ? 0 : idx + 1;
+        f[idx].focus();
+      }
+    });
+    lightbox = {
+      open: function (shots, index, trigger) {
+        state.shots = shots;
+        state.trigger = trigger || null;
+        box.hidden = false;
+        show(index);
+        close.focus();
+      }
+    };
+    return lightbox;
+  }
+
+  function openLightbox(shots, index, trigger) {
+    buildLightbox().open(shots, index, trigger);
+  }
+
+  /* -- rich detail builders -- */
+
+  function detailSection(title, className) {
+    var sec = el("section", "detail-section" + (className ? " " + className : ""));
+    sec.appendChild(el("h2", "detail-section-title", title));
+    return sec;
+  }
+
+  function breadcrumbNode(item) {
+    var nav = el("nav", "breadcrumb");
+    nav.setAttribute("aria-label", "Breadcrumb");
+    var store = el("a", "", "Store");
+    store.href = catalogHref({});
+    nav.appendChild(store);
+    var sep1 = el("span", "", "/");
+    sep1.setAttribute("aria-hidden", "true");
+    nav.appendChild(sep1);
+    var typ = item.type || "game";
+    var typeLabel = typ.charAt(0).toUpperCase() + typ.slice(1);
+    var typeLink = el("a", "", typeLabel);
+    typeLink.href = catalogHref({ type: typ });
+    nav.appendChild(typeLink);
+    var sep2 = el("span", "", "/");
+    sep2.setAttribute("aria-hidden", "true");
+    nav.appendChild(sep2);
+    var cur = el("span", "", item.name);
+    cur.setAttribute("aria-current", "page");
+    nav.appendChild(cur);
+    return nav;
+  }
+
+  function renderScreenshots(metadata, item) {
+    if (!metadata || !Array.isArray(metadata.screenshots)) return null;
+    var host = (typeof window !== "undefined" && window.location) ? window.location.host : "";
+    var shots = [];
+    for (var i = 0; i < metadata.screenshots.length && shots.length < 8; i++) {
+      var src = safeScreenshotUrl(metadata.screenshots[i], host);
+      if (src) shots.push({ src: src, alt: item.name + " screenshot " + (shots.length + 1) });
+    }
+    if (!shots.length) return null;
+    for (var a = 0; a < shots.length; a++) {
+      shots[a].alt = item.name + " screenshot " + (a + 1) + " of " + shots.length;
+    }
+    var sec = detailSection("Screenshots", "screenshots");
+    var grid = el("div", "shot-grid");
+    for (var j = 0; j < shots.length; j++) {
+      (function (n) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "shot";
+        btn.setAttribute("aria-label", "Open screenshot " + (n + 1) + " of " + shots.length);
+        var img = document.createElement("img");
+        img.src = shots[n].src;
+        img.alt = shots[n].alt;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.referrerPolicy = "no-referrer";
+        btn.appendChild(img);
+        btn.addEventListener("click", function () { openLightbox(shots, n, btn); });
+        grid.appendChild(btn);
+      })(j);
+    }
+    sec.appendChild(grid);
+    return sec;
+  }
+
+  function renderVersionHistory(versions, current) {
+    if (!Array.isArray(versions) || !versions.length) return null;
+    var sorted = versions.slice().sort(function (a, b) {
+      return versionCompare(b.version, a.version);
+    });
+    var sec = detailSection("Version history", "versions");
+    var list = el("ul", "version-list");
+    for (var i = 0; i < sorted.length; i++) {
+      var v = sorted[i];
+      var li = el("li", "version-item" + (v.version === current ? " current" : ""));
+      li.appendChild(el("span", "version-name", "v" + v.version));
+      var when = formatDate(v.published_at);
+      if (when) li.appendChild(el("span", "", when));
+      if (v.channels && v.channels.length) li.appendChild(el("span", "pill", v.channels.join(" \u00b7 ")));
+      var vSize = formatSize(v.size);
+      if (vSize) li.appendChild(el("span", "", vSize));
+      if (v.version === current) li.appendChild(el("span", "pill", "current"));
+      list.appendChild(li);
+    }
+    sec.appendChild(list);
+    return sec;
+  }
+
+  function renderRelated(item, items, metaIndex) {
+    if (!Array.isArray(items) || items.length < 2) return [];
+    var currentMeta = metaIndex ? metaIndex[item.app_id] : null;
+    var publisher = currentMeta && currentMeta.publisher ? currentMeta.publisher : "";
+    var samePublisher = [];
+    var others = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || it.app_id === item.app_id) continue;
+      var m = metaIndex ? metaIndex[it.app_id] : null;
+      if (publisher && m && m.publisher === publisher) samePublisher.push(it);
+      else others.push(it);
+    }
+    samePublisher.sort(nameCompare);
+    others.sort(nameCompare);
+    var out = [];
+    function build(title, list) {
+      if (!list.length) return null;
+      var sec = detailSection(title, "related");
+      var grid = el("div", "related-grid");
+      for (var j = 0; j < list.length && j < 6; j++) {
+        var it = list[j];
+        var a = el("a", "related-card");
+        a.href = appHref(it.app_id);
+        a.appendChild(iconNode(it.name, it.iconUrl, "related-icon"));
+        var body = el("span", "related-body");
+        body.appendChild(el("span", "related-name", it.name));
+        var bits = [];
+        var rm = metaIndex ? metaIndex[it.app_id] : null;
+        if (rm && rm.publisher) bits.push(rm.publisher);
+        if (it.version) bits.push("v" + it.version);
+        if (bits.length) body.appendChild(el("span", "related-meta", bits.join(" \u00b7 ")));
+        a.appendChild(body);
+        grid.appendChild(a);
+      }
+      sec.appendChild(grid);
+      return sec;
+    }
+    var pubSec = build("More from this publisher", samePublisher);
+    if (pubSec) out.push(pubSec);
+    var otherSec = build("Other apps", others);
+    if (otherSec) out.push(otherSec);
+    return out;
+  }
+
+  function renderDetail(host, item, extra) {
+    document.title = item.name + " \u2014 PlayOS Store";
     host.textContent = "";
+    host.appendChild(breadcrumbNode(item));
+
+    var metadata = extra && extra.detail ? extra.detail : null;
+    var metaIndex = extra && extra.metaIndex ? extra.metaIndex : null;
+    var items = extra && Array.isArray(extra.items) ? extra.items : [];
+    var publisher = (metadata && metadata.publisher) ||
+      (metaIndex && metaIndex[item.app_id] && metaIndex[item.app_id].publisher) || "";
+
     var card = el("div", "detail-card");
     card.appendChild(iconNode(item.name, item.iconUrl, "detail-icon"));
     var body = el("div", "");
@@ -1004,11 +1608,37 @@
       badges.appendChild(el("span", "badge", "API " + item.min_api));
     }
     body.appendChild(head);
+    if (publisher) body.appendChild(el("p", "detail-publisher", "By " + publisher));
+    if (metadata && Array.isArray(metadata.categories) && metadata.categories.length) {
+      var chipRow = el("div", "detail-chips");
+      for (var c = 0; c < metadata.categories.length; c++) {
+        var chipLink = el("a", "chip chip-static", metadata.categories[c]);
+        chipLink.href = catalogHref({ category: metadata.categories[c] });
+        chipRow.appendChild(chipLink);
+      }
+      body.appendChild(chipRow);
+    }
     body.appendChild(badges);
 
     if (item.description) body.appendChild(el("p", "detail-desc", item.description));
+    if (metadata && metadata.long_description) {
+      body.appendChild(el("p", "detail-long", metadata.long_description));
+    }
 
-    var actions = el("div", "detail-actions");
+    // Install guidance is the primary action; sideload is a disclosure.
+    var install = el("div", "install-panel");
+    install.appendChild(el("h2", "", "Install on your PlayOS device"));
+    var installText = el("p", "", "Open the PlayOS Store on your handheld and search for ");
+    installText.appendChild(el("strong", "", item.name));
+    installText.appendChild(document.createTextNode("."));
+    install.appendChild(installText);
+    body.appendChild(install);
+
+    var detailsEl = document.createElement("details");
+    detailsEl.className = "sideload";
+    detailsEl.appendChild(el("summary", "", "Sideload / developer download"));
+    var sbody = el("div", "sideload-body");
+    var actions = el("div", "sideload-actions");
     if (item.packageUrl) {
       var dl = document.createElement("a");
       dl.className = "btn btn-primary";
@@ -1017,34 +1647,82 @@
       dl.textContent = "Download .gpk";
       actions.appendChild(dl);
     }
-    var installLink = document.createElement("a");
-    installLink.className = "btn btn-ghost";
-    installLink.href = "/";
-    installLink.textContent = "Back to the store";
-    actions.appendChild(installLink);
-    body.appendChild(actions);
+    var backLink = document.createElement("a");
+    backLink.className = "btn btn-ghost";
+    backLink.href = catalogHref({});
+    backLink.textContent = "Back to the store";
+    actions.appendChild(backLink);
+    sbody.appendChild(actions);
+    if (item.sha256) {
+      var shaRow = el("div", "sideload-code");
+      shaRow.appendChild(el("code", "", item.sha256));
+      shaRow.appendChild(copyButton(item.sha256, "Copy SHA-256"));
+      sbody.appendChild(shaRow);
+    }
+    var verifyRow = el("div", "sideload-code");
+    verifyRow.appendChild(el("code", "", "playos pkg verify " + item.app_id + "-" + (item.version || "1.0.0") + ".gpk"));
+    sbody.appendChild(verifyRow);
+    detailsEl.appendChild(sbody);
+    body.appendChild(detailsEl);
 
-    body.appendChild(el("p", "detail-note",
-      "Install from the PlayOS Store on your PlayOS device. Downloads are signed .gpk packages verified by the store key."));
+    var shots = renderScreenshots(metadata, item);
+    if (shots) body.appendChild(shots);
+
+    var currentVersion = metadata ? findVersion(metadata.versions, item.version) : null;
+    if (currentVersion && currentVersion.release_notes) {
+      var notesSec = detailSection("Release notes", "release-notes-section");
+      notesSec.appendChild(el("p", "release-notes", currentVersion.release_notes));
+      body.appendChild(notesSec);
+    }
+    var history = metadata ? renderVersionHistory(metadata.versions, item.version) : null;
+    if (history) body.appendChild(history);
 
     var grid = el("div", "info-grid");
     grid.appendChild(infoCell("App ID", item.app_id, true));
-    grid.appendChild(infoCell("Version", item.version || "—", false));
-    grid.appendChild(infoCell("Size", size || "—", false));
+    grid.appendChild(infoCell("Version", item.version || "\u2014", false));
+    grid.appendChild(infoCell("Size", size || "\u2014", false));
     grid.appendChild(infoCell("Type", item.type || "game", false));
     if (item.min_api !== undefined && item.min_api !== null && item.min_api !== "") {
       grid.appendChild(infoCell("Minimum API", String(item.min_api), false));
     }
+    if (currentVersion && currentVersion.architecture) {
+      grid.appendChild(infoCell("Architecture", currentVersion.architecture, false));
+    }
     grid.appendChild(infoCell("Source", storeInfo ? storeInfo.name : "PlayOS Store", false, "detail-source"));
+    if (metadata && metadata.homepage) {
+      grid.appendChild(infoLinkCell("Homepage", metadata.homepage, metadata.homepage));
+    }
+    if (metadata && metadata.license) {
+      grid.appendChild(infoCell("License", metadata.license, false));
+    }
     if (item.sha256) grid.appendChild(infoCell("Package SHA-256", item.sha256, true));
     body.appendChild(grid);
 
+    body.appendChild(el("p", "detail-note",
+      "Install from the PlayOS Store on your PlayOS device. Downloads are signed .gpk packages verified by the store key."));
+
     card.appendChild(body);
     host.appendChild(card);
+    applyStoreInfo(storeInfo);
+    var related = renderRelated(item, items, metaIndex);
+    for (var r = 0; r < related.length; r++) host.appendChild(related[r]);
+  }
+
+  var detailToken = 0;
+
+  function enrichDetail(host, item, items) {
+    var token = ++detailToken;
+    Promise.all([fetchAppDetail(item.app_id), fetchMetaIndex()]).then(function (res) {
+      if (token !== detailToken) return;
+      var detail = res[0];
+      var metaIndex = res[1];
+      if (!detail && !metaIndex) return;
+      renderDetail(host, item, { detail: detail, metaIndex: metaIndex, items: items });
+    });
   }
 
   function loadDeepLink(host, appId, url, cached) {
-    showState(host, "Loading app…", "Fetching details from the PlayOS Store catalog.");
+    showState(host, "Loading app\u2026", "Fetching details from the PlayOS Store catalog.");
     var etag = cached ? cached.etag : "";
     fetchCatalog(etag).then(function (res) {
       var rawItems;
@@ -1066,6 +1744,7 @@
       setOffline(false);
       setCatalogGenerated(generatedAt);
       renderDetail(host, item);
+      enrichDetail(host, item, collapsed.items);
     }).catch(function () {
       showState(host, "Store unavailable",
         "The PlayOS Store catalog could not be loaded. Check your connection and try again.",
@@ -1081,7 +1760,8 @@
       showNotFound(host);
       return;
     }
-    // Canonical URL: /app.html?id= forwards to /app/<id> (preview mode stays on app.html).
+    // Canonical URL: /app.html?id= forwards to /app/<id> (preview mode stays on app.html;
+    // the server also returns a 302 for that route on marketplaced).
     if (window.location.pathname === "/app.html" && !isPreview()) {
       window.location.replace("/app/" + encodeURIComponent(appId));
       return;
@@ -1093,6 +1773,7 @@
       var handed = findItem(handoff.items, appId);
       if (handed) {
         renderDetail(host, handed);
+        enrichDetail(host, handed, handoff.items);
         return;
       }
     }
@@ -1105,6 +1786,7 @@
       if (cachedItem) {
         setCatalogGenerated(cached.generatedAt);
         renderDetail(host, cachedItem);
+        enrichDetail(host, cachedItem, collapsed.items);
         fetchCatalog(cached.etag).then(function (res) {
           if (res.notModified) { setOffline(false); return; }
           setOffline(false);
@@ -1120,6 +1802,7 @@
           if (!nextItem) { showNotFound(host); return; }
           if (res.generatedAt) setCatalogGenerated(res.generatedAt);
           renderDetail(host, nextItem);
+          enrichDetail(host, nextItem, nextCollapsed.items);
         }).catch(function () {
           setOffline(true);
         });
@@ -1167,7 +1850,11 @@
     cacheKey: cacheKey,
     fnv1a: fnv1a,
     isPublisherRole: isPublisherRole,
-    formatSize: formatSize
+    formatSize: formatSize,
+    parseMetaDoc: parseMetaDoc,
+    parseAppDetail: parseAppDetail,
+    safeScreenshotUrl: safeScreenshotUrl,
+    safeLinkUrl: safeLinkUrl
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exportsApi;

@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "app_id": "com.example.app00",
+  "metadata": {
+    "publisher": "Example Studio",
+    "categories": [
+      "puzzle",
+      "arcade"
+    ],
+    "long_description": "Example app number 0 alpha special updated.\nThis is a longer description shown on the rich detail page.",
+    "homepage": "https://playos.dev/",
+    "license": "MIT",
+    "screenshots": [
+      "https://store.playos.dev/media/app00-1.png",
+      "https://store.playos.dev/media/app00-2.png"
+    ],
+    "updated_at": "2027-01-02T00:00:00Z"
+  },
+  "versions": [
+    {
+      "version": "2.0.0",
+      "type": "game",
+      "size": 999999,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "url": "https://store.playos.dev/packages/com.example.app00/2.0.0/com.example.app00.gpk",
+      "min_api": 1,
+      "published_at": "2026-12-31T10:00:00Z",
+      "release_notes": "Version 2.0.0 release notes\n- Alpha fixes\n- New levels",
+      "channels": [
+        "prod"
+      ],
+      "architecture": "x86_64"
+    },
+    {
+      "version": "1.0.0",
+      "type": "game",
+      "size": 1000,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "url": "https://store.playos.dev/packages/com.example.app00/1.0.0/com.example.app00.gpk",
+      "min_api": 1,
+      "published_at": "2026-12-20T10:00:00Z",
+      "release_notes": "Initial release",
+      "channels": [
+        "prod",
+        "beta"
+      ],
+      "architecture": "x86_64"
+    }
+  ]
+}

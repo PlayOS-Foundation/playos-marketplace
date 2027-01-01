@@ -43,9 +43,10 @@ func ValidChannel(channel string) bool {
 
 // Audit event kinds (Sprint 126).
 const (
-	AuditChannelPublish   = "channel_publish"
-	AuditChannelUnpublish = "channel_unpublish"
-	AuditMetadataUpdate   = "metadata_update"
+	AuditChannelPublish    = "channel_publish"
+	AuditChannelUnpublish  = "channel_unpublish"
+	AuditMetadataUpdate    = "metadata_update"
+	AuditAppMetadataUpdate = "app_metadata_update"
 )
 
 // ErrNotFound is returned when a package does not exist.
@@ -105,6 +106,16 @@ type AuditEvent struct {
 	CreatedAt time.Time
 }
 
+// AppMetadata is the unsigned app-level storefront metadata (Sprint 145).
+type AppMetadata struct {
+	AppID           string
+	LongDescription string
+	Homepage        string
+	License         string
+	Screenshots     []string
+	UpdatedAt       time.Time
+}
+
 // Delta is one marketplace delta row (Sprint 132).
 type Delta struct {
 	ID          int64
@@ -137,6 +148,10 @@ type Repository interface {
 	ListChannels(ctx context.Context, appID, version string) ([]string, error)
 	UpdateMetadata(ctx context.Context, appID, version, notes string, categories []string, actorSub, actorName string, now time.Time) (*Package, error)
 	ListAudit(ctx context.Context, appID, version string, limit int) ([]AuditEvent, error)
+	// App-level storefront metadata (Sprint 145).
+	GetAppMetadata(ctx context.Context, appID string) (*AppMetadata, error)
+	UpsertAppMetadata(ctx context.Context, m *AppMetadata, actorSub, actorName string, now time.Time) (*AppMetadata, error)
+	ListAppMetadata(ctx context.Context) ([]AppMetadata, error)
 	GetDelta(ctx context.Context, appID, fromVersion, toVersion string) (*Delta, error)
 	InsertDelta(ctx context.Context, d *Delta) (bool, error)
 	ListDeltas(ctx context.Context) ([]Delta, error)
@@ -521,6 +536,105 @@ func (r *PostgresRepository) ListAudit(ctx context.Context, appID, version strin
 	return out, rows.Err()
 }
 
+const appMetadataColumns = `app_id, long_description, homepage, license, screenshots, updated_at`
+
+func scanAppMetadata(sc scanner) (*AppMetadata, error) {
+	var m AppMetadata
+	var shots []byte
+	if err := sc.Scan(&m.AppID, &m.LongDescription, &m.Homepage, &m.License, &shots, &m.UpdatedAt); err != nil {
+		return nil, err
+	}
+	m.Screenshots = []string{}
+	if len(shots) > 0 {
+		if err := json.Unmarshal(shots, &m.Screenshots); err != nil {
+			return nil, err
+		}
+	}
+	return &m, nil
+}
+
+func (r *PostgresRepository) GetAppMetadata(ctx context.Context, appID string) (*AppMetadata, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT `+appMetadataColumns+` FROM app_metadata WHERE app_id=$1`, appID)
+	m, err := scanAppMetadata(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (r *PostgresRepository) ListAppMetadata(ctx context.Context) ([]AppMetadata, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+appMetadataColumns+` FROM app_metadata ORDER BY app_id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AppMetadata, 0)
+	for rows.Next() {
+		m, err := scanAppMetadata(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *m)
+	}
+	return out, rows.Err()
+}
+
+func (r *PostgresRepository) UpsertAppMetadata(ctx context.Context, m *AppMetadata, actorSub, actorName string, now time.Time) (*AppMetadata, error) {
+	now = now.UTC()
+	shots := append([]string{}, m.Screenshots...)
+	if shots == nil {
+		shots = []string{}
+	}
+	raw, err := json.Marshal(shots)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var curLong, curHome, curLic string
+	var curShotsRaw []byte
+	changed := true
+	err = tx.QueryRowContext(ctx, `SELECT long_description, homepage, license, screenshots FROM app_metadata WHERE app_id=$1 FOR UPDATE`, m.AppID).Scan(&curLong, &curHome, &curLic, &curShotsRaw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil {
+		var curShots []string
+		_ = json.Unmarshal(curShotsRaw, &curShots)
+		changed = curLong != m.LongDescription || curHome != m.Homepage || curLic != m.License || stringsJoin(curShots) != stringsJoin(shots)
+	}
+	row := tx.QueryRowContext(ctx, `INSERT INTO app_metadata
+		(app_id, long_description, homepage, license, screenshots, updated_at)
+		VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+		ON CONFLICT (app_id) DO UPDATE SET
+			long_description = EXCLUDED.long_description,
+			homepage = EXCLUDED.homepage,
+			license = EXCLUDED.license,
+			screenshots = EXCLUDED.screenshots,
+			updated_at = EXCLUDED.updated_at
+		RETURNING `+appMetadataColumns,
+		m.AppID, m.LongDescription, m.Homepage, m.License, string(raw), now)
+	out, err := scanAppMetadata(row)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		if err := insertAuditTx(ctx, tx, AuditAppMetadataUpdate, m.AppID, "", "", actorSub, actorName, "", now); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 const deltaColumns = `id, app_id, from_version, from_sha256, to_version, to_sha256,
 	format, size_bytes, sha256, storage_path, created_at`
 
@@ -605,12 +719,14 @@ type MemoryRepository struct {
 	packages  map[string]*Package
 	deltas    map[string]*Delta
 	audit     []AuditEvent
+	metadata  map[string]*AppMetadata
 }
 
 // NewMemoryRepository creates an empty in-memory repository.
 func NewMemoryRepository() *MemoryRepository {
 	return &MemoryRepository{packages: make(map[string]*Package),
-		deltas: make(map[string]*Delta)}
+		deltas:   make(map[string]*Delta),
+		metadata: make(map[string]*AppMetadata)}
 }
 
 func memKey(appID, version string) string { return appID + "\x00" + version }
@@ -814,6 +930,63 @@ func (m *MemoryRepository) ListAudit(_ context.Context, appID, version string, l
 		out = append(out, ev)
 	}
 	return out, nil
+}
+
+func cloneAppMetadata(src *AppMetadata) *AppMetadata {
+	c := *src
+	c.Screenshots = append([]string{}, src.Screenshots...)
+	if c.Screenshots == nil {
+		c.Screenshots = []string{}
+	}
+	return &c
+}
+
+func (m *MemoryRepository) GetAppMetadata(_ context.Context, appID string) (*AppMetadata, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.metadata[appID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return cloneAppMetadata(cur), nil
+}
+
+func (m *MemoryRepository) ListAppMetadata(_ context.Context) ([]AppMetadata, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]AppMetadata, 0, len(m.metadata))
+	for _, meta := range m.metadata {
+		out = append(out, *cloneAppMetadata(meta))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AppID < out[j].AppID })
+	return out, nil
+}
+
+func (m *MemoryRepository) UpsertAppMetadata(_ context.Context, meta *AppMetadata, actorSub, actorName string, now time.Time) (*AppMetadata, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.metadata == nil {
+		m.metadata = make(map[string]*AppMetadata)
+	}
+	now = now.UTC()
+	shots := append([]string{}, meta.Screenshots...)
+	if shots == nil {
+		shots = []string{}
+	}
+	changed := true
+	if cur, ok := m.metadata[meta.AppID]; ok {
+		changed = cur.LongDescription != meta.LongDescription || cur.Homepage != meta.Homepage ||
+			cur.License != meta.License || stringsJoin(cur.Screenshots) != stringsJoin(shots)
+	}
+	stored := &AppMetadata{
+		AppID: meta.AppID, LongDescription: meta.LongDescription, Homepage: meta.Homepage,
+		License: meta.License, Screenshots: shots, UpdatedAt: now,
+	}
+	m.metadata[meta.AppID] = stored
+	if changed {
+		m.appendAuditLocked(AuditEvent{Kind: AuditAppMetadataUpdate, AppID: meta.AppID, ActorSub: actorSub, ActorName: actorName, CreatedAt: now})
+	}
+	return cloneAppMetadata(stored), nil
 }
 
 func (m *MemoryRepository) List(_ context.Context, publisherID string, all bool, status string) ([]Package, error) {

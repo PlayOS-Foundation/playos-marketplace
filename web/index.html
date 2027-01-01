@@ -18,9 +18,9 @@
   <link rel="preload" href="/assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/SpaceGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/tokens.css?v=1">
-  <link rel="stylesheet" href="/assets/portal.css?v=6">
+  <link rel="stylesheet" href="/assets/portal.css?v=7">
   <script defer src="/assets/config.js?v=3"></script>
-  <script defer src="/assets/portal.js?v=5"></script>
+  <script defer src="/assets/portal.js?v=6"></script>
 </head>
 <body data-page="catalog">
 
@@ -110,9 +110,12 @@
           <select class="type-select" id="sort-select">
             <option value="name">Sort: name</option>
             <option value="size">Sort: size</option>
+            <option value="updated" disabled>Sort: recently updated</option>
           </select>
           <span class="result-count" id="result-count" aria-live="polite"></span>
         </div>
+
+        <div class="chip-row" id="category-chips" role="group" aria-label="Filter by category" hidden></div>
 
         <p class="catalog-notice" id="catalog-notice" role="status" hidden></p>
 

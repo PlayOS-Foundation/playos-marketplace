@@ -23,7 +23,7 @@ func TestPortalServesCatalogShellAndAssets(t *testing.T) {
 		t.Fatalf("GET / cache-control=%q", cc)
 	}
 	html := string(body)
-	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=5", "Content-Security-Policy", "auth-area"} {
+	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=6", "Content-Security-Policy", "auth-area"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)
 		}
@@ -115,18 +115,30 @@ func TestPortalAppDetailAndNotFound(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Fatalf("app page content-type=%q", ct)
 	}
-	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=5`) ||
-		!strings.Contains(string(body), `/assets/portal.css?v=6`) {
+	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=6`) ||
+		!strings.Contains(string(body), `/assets/portal.css?v=7`) {
 		t.Fatalf("app page is not the portal shell")
 	}
 	// Trailing slash resolves the same app.
 	if resp, _ := e.do(http.MethodGet, "/app/"+fixtureApp+"/", "", nil, ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /app fixture/ status=%d", resp.StatusCode)
 	}
-	// Static-preview style link used by the catalog cards.
-	resp, body = e.do(http.MethodGet, "/app.html?id="+fixtureApp, "", nil, "")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `data-page="app"`) {
-		t.Fatalf("GET /app.html?id=fixture status=%d", resp.StatusCode)
+	// S146: the server redirects /app.html?id= to the canonical /app/<id>.
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	req, err := http.NewRequest(http.MethodGet, e.ts.URL+"/app.html?id="+fixtureApp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirectResp, err := noRedirect.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirectResp.Body.Close()
+	if redirectResp.StatusCode != http.StatusFound || redirectResp.Header.Get("Location") != "/app/"+fixtureApp {
+		t.Fatalf("GET /app.html?id=fixture status=%d location=%q want 302 /app/%s",
+			redirectResp.StatusCode, redirectResp.Header.Get("Location"), fixtureApp)
 	}
 	for _, badQ := range []string{"/app.html", "/app.html?id=", "/app.html?id=com.example.unknown", "/app.html?id=../server.go"} {
 		resp, body := e.do(http.MethodGet, badQ, "", nil, "")
@@ -226,8 +238,8 @@ func TestPortalCSPAndShellMarkers(t *testing.T) {
 		`id="store-verify"`,
 		`id="store-name-footer"`,
 		`id="catalog-notice"`,
-		"/assets/portal.js?v=5",
-		"/assets/portal.css?v=6",
+		"/assets/portal.js?v=6",
+		"/assets/portal.css?v=7",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)

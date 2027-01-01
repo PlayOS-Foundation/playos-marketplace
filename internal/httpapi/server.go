@@ -14,6 +14,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -52,6 +53,9 @@ type Server struct {
 	catalogs        map[string]*catalogCache
 	deltasBytes     []byte
 	deltasCreatedAt string
+
+	ogMu    sync.Mutex
+	ogCache map[string]ogCacheEntry
 }
 
 type catalogCache struct {
@@ -65,7 +69,7 @@ func NewServer(cfg config.Config, repo market.Repository, store *storage.FS, aut
 		return nil, errors.New("repository, storage and authenticator are required")
 	}
 	return &Server{cfg: cfg, repo: repo, store: store, auth: authenticator,
-		catalogs: make(map[string]*catalogCache), now: time.Now}, nil
+		catalogs: make(map[string]*catalogCache), ogCache: make(map[string]ogCacheEntry), now: time.Now}, nil
 }
 
 // SetNow overrides the clock (tests).
@@ -136,21 +140,33 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleCatalog(w, r)
+	case path == "/api/v1/marketplace/meta.json":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleMetaJSON(w, r)
 	case path == "/api/v1/marketplace/deltas.json":
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
 		}
 		s.handleDeltasIndex(w, r)
 	case strings.HasPrefix(path, "/api/v1/marketplace/apps/"):
-		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
-			return
-		}
-		appID := strings.TrimPrefix(path, "/api/v1/marketplace/apps/")
-		if appID == "" || strings.Contains(appID, "/") {
+		rest := strings.TrimPrefix(path, "/api/v1/marketplace/apps/")
+		parts := strings.Split(rest, "/")
+		switch {
+		case len(parts) == 1 && parts[0] != "":
+			if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+				return
+			}
+			s.handleApp(w, r, parts[0])
+		case len(parts) == 2 && parts[0] != "" && parts[1] == "meta":
+			if !s.requireMethod(w, r, http.MethodPut) {
+				return
+			}
+			s.handleAppMetadataUpdate(w, r, parts[0])
+		default:
 			writeError(w, http.StatusNotFound, "not_found", "not found")
-			return
 		}
-		s.handleApp(w, r, appID)
 	case path == "/api/v1/marketplace/admin/audit":
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -241,6 +257,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.servePortalPage(w, r, "index.html", http.StatusOK)
+	case path == "/robots.txt":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleRobots(w, r)
+	case path == "/sitemap.xml":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleSitemap(w, r)
 	case path == "/app.html":
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -250,7 +276,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
 		}
-		s.handlePortalApp(w, r)
+		rest := strings.TrimSuffix(strings.TrimPrefix(path, "/app/"), "/")
+		parts := strings.Split(rest, "/")
+		switch {
+		case rest != "" && len(parts) == 1:
+			s.handlePortalApp(w, r, parts[0])
+		case len(parts) == 2 && parts[0] != "" && parts[1] == "og.png":
+			s.handlePortalOG(w, r, parts[0])
+		default:
+			s.servePortalPage(w, r, "notfound.html", http.StatusNotFound)
+		}
 	case strings.HasPrefix(path, "/assets/"):
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -346,16 +381,25 @@ func (s *Server) handlePortalAppQuery(w http.ResponseWriter, r *http.Request) {
 		s.servePortalPage(w, r, "notfound.html", http.StatusNotFound)
 		return
 	}
-	s.servePortalPage(w, r, "app.html", http.StatusOK)
+	w.Header().Set("Cache-Control", "no-cache")
+	http.Redirect(w, r, "/app/"+appID, http.StatusFound)
 }
 
-func (s *Server) handlePortalApp(w http.ResponseWriter, r *http.Request) {
-	appID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/app/"), "/")
+func (s *Server) handlePortalApp(w http.ResponseWriter, r *http.Request, appID string) {
 	if !portalAppIDValid(appID) || !s.catalogHasApp(r.Context(), appID) {
 		s.servePortalPage(w, r, "notfound.html", http.StatusNotFound)
 		return
 	}
-	s.servePortalPage(w, r, "app.html", http.StatusOK)
+	matching, err := s.appPublished(r.Context(), appID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if len(matching) == 0 {
+		s.servePortalPage(w, r, "notfound.html", http.StatusNotFound)
+		return
+	}
+	s.servePortalAppPage(w, r, appID, matching)
 }
 
 func portalAssetContentType(name string) string {
@@ -483,11 +527,13 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request, appID string)
 		return
 	}
 	versions := make([]map[string]any, 0)
+	var matching []market.Package
 	for i := range pkgs {
 		p := &pkgs[i]
 		if p.AppID != appID {
 			continue
 		}
+		matching = append(matching, *p)
 		entry := map[string]any{
 			"version":      p.Version,
 			"type":         p.Type,
@@ -515,13 +561,32 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request, appID string)
 		if p.PublisherName != "" {
 			entry["publisher_name"] = p.PublisherName
 		}
+		if len(p.Channels) > 0 {
+			entry["channels"] = append([]string{}, p.Channels...)
+		}
+		if p.Architecture != "" {
+			entry["architecture"] = p.Architecture
+		}
 		versions = append(versions, entry)
 	}
 	if len(versions) == 0 {
 		writeError(w, http.StatusNotFound, "not_found", "app not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app_id": appID, "versions": versions})
+	meta, err := s.repo.GetAppMetadata(r.Context(), appID)
+	if err != nil && !errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if errors.Is(err, market.ErrNotFound) {
+		meta = nil
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"app_id":   appID,
+		"metadata": s.appMetadataView(matching, meta),
+		"versions": versions,
+	})
 }
 
 func publishedAt(p *market.Package) time.Time {
@@ -1349,6 +1414,409 @@ func (s *Server) handleChannelsGet(w http.ResponseWriter, r *http.Request, appID
 		"ok": true, "app_id": pkg.AppID, "version": pkg.Version,
 		"status": pkg.Status, "channels": channels,
 	})
+}
+
+// ---------- Unsigned storefront metadata views (Sprint 145) ----------
+
+type appMetadataResponse struct {
+	Publisher       string   `json:"publisher"`
+	Categories      []string `json:"categories"`
+	LongDescription string   `json:"long_description,omitempty"`
+	Homepage        string   `json:"homepage,omitempty"`
+	License         string   `json:"license,omitempty"`
+	Screenshots     []string `json:"screenshots,omitempty"`
+	UpdatedAt       string   `json:"updated_at"`
+}
+
+type metaAppEntry struct {
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Description string   `json:"description"`
+	Publisher   string   `json:"publisher"`
+	Categories  []string `json:"categories"`
+	UpdatedAt   string   `json:"updated_at"`
+	IconURL     string   `json:"icon_url,omitempty"`
+}
+
+// compareVersions orders dot-separated version strings segment by segment,
+// comparing all-numeric segments numerically, mirroring the portal's
+// versionCompare helper (web/assets/portal.js).
+func compareVersions(a, b string) int {
+	ia, ib := 0, 0
+	for ia < len(a) || ib < len(b) {
+		ea := strings.IndexByte(a[ia:], '.')
+		if ea == -1 {
+			ea = len(a)
+		} else {
+			ea += ia
+		}
+		eb := strings.IndexByte(b[ib:], '.')
+		if eb == -1 {
+			eb = len(b)
+		} else {
+			eb += ib
+		}
+		sa, sb := a[ia:ea], b[ib:eb]
+		if versionDigits(sa) && versionDigits(sb) {
+			na, nb := versionTrimZeros(sa), versionTrimZeros(sb)
+			if len(na) != len(nb) {
+				if len(na) < len(nb) {
+					return -1
+				}
+				return 1
+			}
+			if na != nb {
+				if na < nb {
+					return -1
+				}
+				return 1
+			}
+		} else {
+			limit := len(sa)
+			if len(sb) < limit {
+				limit = len(sb)
+			}
+			if limit > 0 && sa[:limit] != sb[:limit] {
+				if sa[:limit] < sb[:limit] {
+					return -1
+				}
+				return 1
+			}
+			if len(sa) != len(sb) {
+				if len(sa) < len(sb) {
+					return -1
+				}
+				return 1
+			}
+		}
+		if ea < len(a) {
+			ia = ea + 1
+		} else {
+			ia = ea
+		}
+		if eb < len(b) {
+			ib = eb + 1
+		} else {
+			ib = eb
+		}
+	}
+	return 0
+}
+
+func versionDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func versionTrimZeros(s string) string {
+	trimmed := strings.TrimLeft(s, "0")
+	if trimmed == "" {
+		return "0"
+	}
+	return trimmed
+}
+
+func latestVersion(pkgs []market.Package) *market.Package {
+	var best *market.Package
+	for i := range pkgs {
+		if best == nil || compareVersions(pkgs[i].Version, best.Version) > 0 {
+			best = &pkgs[i]
+		}
+	}
+	return best
+}
+
+func unionCategories(pkgs []market.Package) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for i := range pkgs {
+		for _, c := range pkgs[i].Categories {
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func appPublisher(pkgs []market.Package, latest *market.Package) string {
+	if latest != nil && latest.PublisherName != "" {
+		return latest.PublisherName
+	}
+	for i := range pkgs {
+		if pkgs[i].PublisherName != "" {
+			return pkgs[i].PublisherName
+		}
+	}
+	return ""
+}
+
+func appUpdatedAt(latest *market.Package, meta *market.AppMetadata) (time.Time, bool) {
+	var ts time.Time
+	if latest != nil {
+		ts = latest.UpdatedAt
+	}
+	if meta != nil && (ts.IsZero() || meta.UpdatedAt.After(ts)) {
+		ts = meta.UpdatedAt
+	}
+	return ts, !ts.IsZero()
+}
+
+func (s *Server) appMetadataView(pkgs []market.Package, meta *market.AppMetadata) appMetadataResponse {
+	latest := latestVersion(pkgs)
+	out := appMetadataResponse{
+		Publisher:  appPublisher(pkgs, latest),
+		Categories: unionCategories(pkgs),
+	}
+	if ts, ok := appUpdatedAt(latest, meta); ok {
+		out.UpdatedAt = ts.UTC().Format(time.RFC3339)
+	} else {
+		out.UpdatedAt = catalog.Timestamp(s.now())
+	}
+	if meta != nil {
+		out.LongDescription = meta.LongDescription
+		out.Homepage = meta.Homepage
+		out.License = meta.License
+		if len(meta.Screenshots) > 0 {
+			out.Screenshots = append([]string{}, meta.Screenshots...)
+		}
+	}
+	return out
+}
+
+func (s *Server) handleMetaJSON(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	pkgs, err := s.repo.ListPublished(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	metas, err := s.repo.ListAppMetadata(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	metaByApp := make(map[string]*market.AppMetadata, len(metas))
+	for i := range metas {
+		metaByApp[metas[i].AppID] = &metas[i]
+	}
+	byApp := make(map[string][]market.Package)
+	ids := make([]string, 0)
+	for i := range pkgs {
+		p := pkgs[i]
+		if _, ok := byApp[p.AppID]; !ok {
+			ids = append(ids, p.AppID)
+		}
+		byApp[p.AppID] = append(byApp[p.AppID], p)
+	}
+	sort.Strings(ids)
+	apps := make(map[string]metaAppEntry, len(ids))
+	for _, appID := range ids {
+		versions := byApp[appID]
+		latest := latestVersion(versions)
+		entry := metaAppEntry{
+			Type:       latest.Type,
+			Name:       latest.Name,
+			Publisher:  appPublisher(versions, latest),
+			Categories: unionCategories(versions),
+		}
+		entry.Description = latest.Description
+		entry.IconURL = latest.IconURL
+		if ts, ok := appUpdatedAt(latest, metaByApp[appID]); ok {
+			entry.UpdatedAt = ts.UTC().Format(time.RFC3339)
+		} else {
+			entry.UpdatedAt = catalog.Timestamp(s.now())
+		}
+		apps[appID] = entry
+	}
+	doc := struct {
+		OK          bool                    `json:"ok"`
+		GeneratedAt string                  `json:"generated_at"`
+		Apps        map[string]metaAppEntry `json:"apps"`
+	}{OK: true, GeneratedAt: catalog.Timestamp(s.now()), Apps: apps}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "metadata generation failed")
+		return
+	}
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func (s *Server) handleAppMetadataUpdate(w http.ResponseWriter, r *http.Request, appID string) {
+	if !safeID(appID) {
+		writeError(w, http.StatusNotFound, "not_found", "app not found")
+		return
+	}
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx := r.Context()
+	all, err := s.repo.List(ctx, "", true, "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	exists, owned := false, false
+	published := make([]market.Package, 0)
+	for i := range all {
+		p := all[i]
+		if p.AppID != appID {
+			continue
+		}
+		exists = true
+		if p.PublisherID == id.Subject {
+			owned = true
+		}
+		if p.Status == market.StatusPublished && p.HasChannel(market.ChannelProd) {
+			published = append(published, p)
+		}
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "not_found", "app not found")
+		return
+	}
+	if !id.Admin && !owned {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the app owner")
+		return
+	}
+	cur, err := s.repo.GetAppMetadata(ctx, appID)
+	if err != nil && !errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	next := market.AppMetadata{AppID: appID}
+	if cur != nil {
+		next = *cur
+		next.Screenshots = append([]string{}, cur.Screenshots...)
+	}
+	var body struct {
+		LongDescription *string   `json:"long_description"`
+		Homepage        *string   `json:"homepage"`
+		License         *string   `json:"license"`
+		Screenshots     *[]string `json:"screenshots"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid metadata body")
+		return
+	}
+	if body.LongDescription != nil {
+		text, ok := normalizeReleaseNotes(*body.LongDescription)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid long_description")
+			return
+		}
+		next.LongDescription = text
+	}
+	if body.Homepage != nil {
+		raw := strings.TrimSpace(*body.Homepage)
+		if raw == "" {
+			next.Homepage = ""
+		} else {
+			u, ok := validHTTPSURL(raw, 200)
+			if !ok {
+				writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid homepage")
+				return
+			}
+			next.Homepage = u
+		}
+	}
+	if body.License != nil {
+		text, ok := normalizeShortText(*body.License, 200)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid license")
+			return
+		}
+		next.License = text
+	}
+	if body.Screenshots != nil {
+		shots, ok := normalizeScreenshots(*body.Screenshots)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid screenshots")
+			return
+		}
+		next.Screenshots = shots
+	}
+	stored, err := s.repo.UpsertAppMetadata(ctx, &next, id.Subject, id.Name, s.now().UTC())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot update metadata")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"app_id":   appID,
+		"metadata": s.appMetadataView(published, stored),
+	})
+}
+
+func validHTTPSURL(raw string, maxLen int) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > maxLen {
+		return "", false
+	}
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func normalizeShortText(raw string, maxLen int) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) > maxLen {
+		return "", false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	return s, true
+}
+
+func normalizeScreenshots(raw []string) ([]string, bool) {
+	if len(raw) > 8 {
+		return nil, false
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		u, ok := validHTTPSURL(item, 500)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, u)
+	}
+	return out, true
 }
 
 func normalizeReleaseNotes(raw string) (string, bool) {

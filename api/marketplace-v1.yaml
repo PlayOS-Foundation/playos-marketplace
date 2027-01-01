@@ -75,6 +75,32 @@ paths:
                 $ref: '#/components/schemas/Catalog'
         '304':
           description: Not modified (If-None-Match matches)
+  /api/v1/marketplace/meta.json:
+    get:
+      summary: Unsigned storefront app metadata index (Sprint 145)
+      description: |
+        Bulk display-only app metadata for the storefront catalog: one entry per
+        app with a published production package (`status=published` and an active
+        `prod` channel), using the latest version by numeric-segment version
+        comparison (same semantics as the portal's `versionCompare`).
+        `publisher`/`categories` come from the package rows (categories are the
+        sorted union across published versions); `updated_at` is the newer of the
+        app-metadata row and the latest published version. **The signed
+        `catalog.json` remains authoritative** for the app set, version, size,
+        sha256 and download URL; this document is presentation data and carries no
+        signature. ETag/304 like `catalog.json`.
+      security: []
+      responses:
+        '200':
+          description: Unsigned app metadata index
+          headers:
+            ETag: {schema: {type: string}}
+            Cache-Control: {schema: {type: string, example: no-cache}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MetaIndex'}
+        '304':
+          description: Not modified (If-None-Match matches)
   /api/v1/marketplace/deltas.json:
     get:
       summary: Signed deltas-v1 index (canonical JSON bytes; Sprint 132)
@@ -173,18 +199,46 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: App versions
+          description: App versions and unsigned display metadata
           content:
             application/json:
               schema:
                 type: object
-                required: [ok, app_id, versions]
+                required: [ok, app_id, metadata, versions]
                 properties:
                   ok: {type: boolean}
                   app_id: {type: string}
+                  metadata: {$ref: '#/components/schemas/AppMetadata'}
                   versions:
                     type: array
                     items: {$ref: '#/components/schemas/AppVersion'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/apps/{app_id}/meta:
+    put:
+      summary: Update unsigned app-level storefront metadata (owner or admin; audited)
+      description: |
+        Partial update: omitted fields keep their stored value; empty strings / an
+        empty `screenshots` array clear that field. Server-side validation only
+        (URLs are never fetched; `screenshots`/`homepage` must be `https`, no
+        credentials). HTML rendering/host allowlisting is the portal's job.
+        The change is audited as `app_metadata_update` (empty `version`/`channel`)
+        only when content changes.
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppMetadataUpdate'}
+      responses:
+        '200':
+          description: Stored app metadata (display view)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppMetadataResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/marketplace/packages:
     get:
@@ -437,7 +491,7 @@ paths:
                       type: object
                       properties:
                         id: {type: integer}
-                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update]}
+                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update]}
                         app_id: {type: string}
                         version: {type: string}
                         channel: {type: string}
@@ -617,7 +671,72 @@ components:
         categories:
           type: array
           items: {type: string}
+        channels:
+          type: array
+          items: {type: string, enum: [dev, beta, prod]}
+        architecture: {type: string}
         published_at: {type: string, format: date-time}
+    AppMetadata:
+      type: object
+      description: |
+        Unsigned display-only app metadata joined by `app_id`; never overrides the
+        signed catalog (`url`/`sha256`/`size`/`version`) and never adds/removes apps.
+      required: [publisher, categories, updated_at]
+      properties:
+        publisher: {type: string}
+        categories:
+          type: array
+          items: {type: string}
+        long_description: {type: string, maxLength: 4000}
+        homepage: {type: string, format: uri, maxLength: 200}
+        license: {type: string, maxLength: 200}
+        screenshots:
+          type: array
+          maxItems: 8
+          items: {type: string, format: uri, maxLength: 500}
+        updated_at: {type: string, format: date-time}
+    AppMetadataUpdate:
+      type: object
+      additionalProperties: false
+      description: Partial update; omitted fields keep their stored value.
+      properties:
+        long_description: {type: string, maxLength: 4000}
+        homepage: {type: string, format: uri, maxLength: 200, description: 'empty string clears'}
+        license: {type: string, maxLength: 200, description: 'empty string clears'}
+        screenshots:
+          type: array
+          maxItems: 8
+          description: 'https URLs only; empty array clears'
+          items: {type: string, format: uri, maxLength: 500}
+    AppMetadataResult:
+      type: object
+      required: [ok, app_id, metadata]
+      properties:
+        ok: {type: boolean}
+        app_id: {type: string}
+        metadata: {$ref: '#/components/schemas/AppMetadata'}
+    MetaIndex:
+      type: object
+      required: [ok, generated_at, apps]
+      properties:
+        ok: {type: boolean}
+        generated_at: {type: string, example: '2026-12-27T01:02:03Z'}
+        apps:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/MetaApp'}
+    MetaApp:
+      type: object
+      required: [name, type, description, publisher, categories, updated_at]
+      properties:
+        name: {type: string}
+        type: {type: string}
+        description: {type: string}
+        publisher: {type: string}
+        categories:
+          type: array
+          items: {type: string}
+        updated_at: {type: string, format: date-time}
+        icon_url: {type: string, format: uri}
     Package:
       type: object
       required: [app_id, version, type, sha256, size, api_version, architecture, min_api, status, publisher_id, created_at, updated_at, filename, download_url]

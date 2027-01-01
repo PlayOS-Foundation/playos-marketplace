@@ -29,7 +29,7 @@ func TestPostgresRepository(t *testing.T) {
 	if err := RunMigrations(ctx, db, migrations.Files); err != nil {
 		t.Fatalf("second migrations run (idempotent): %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `TRUNCATE packages RESTART IDENTITY`); err != nil {
+	if _, err := db.ExecContext(ctx, `TRUNCATE packages, package_channels, package_deltas, app_metadata, marketplace_audit RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 	repo := NewPostgresRepository(db)
@@ -93,5 +93,64 @@ func TestPostgresRepository(t *testing.T) {
 	}
 	if _, err := repo.UpdateStatus(ctx, "missing", "1", StatusPublished, now); err != ErrNotFound {
 		t.Fatalf("update missing: %v", err)
+	}
+
+	// Sprint 145: app-level metadata + app_metadata_update audit kind.
+	if _, err := repo.GetAppMetadata(ctx, "com.example.none"); err != ErrNotFound {
+		t.Fatalf("get missing app metadata: %v", err)
+	}
+	appMeta := &AppMetadata{
+		AppID: "com.example.pg", LongDescription: "long text\nline two",
+		Homepage: "https://playos.dev/", License: "MIT",
+		Screenshots: []string{"https://media.example/a.png", "https://media.example/b.png"},
+	}
+	stored, err := repo.UpsertAppMetadata(ctx, appMeta, "pub-a", "pub-a-name", now)
+	if err != nil || stored.AppID != appMeta.AppID || stored.LongDescription != appMeta.LongDescription ||
+		len(stored.Screenshots) != 2 || !stored.UpdatedAt.Equal(now) {
+		t.Fatalf("upsert app metadata: %+v err=%v", stored, err)
+	}
+	gotMeta, err := repo.GetAppMetadata(ctx, appMeta.AppID)
+	if err != nil || gotMeta.Homepage != appMeta.Homepage || gotMeta.License != "MIT" || len(gotMeta.Screenshots) != 2 {
+		t.Fatalf("get app metadata: %+v err=%v", gotMeta, err)
+	}
+	metaList, err := repo.ListAppMetadata(ctx)
+	if err != nil || len(metaList) != 1 || metaList[0].AppID != appMeta.AppID {
+		t.Fatalf("list app metadata: %+v err=%v", metaList, err)
+	}
+	countAppAudit := func() int {
+		events, err := repo.ListAudit(ctx, appMeta.AppID, "", 50)
+		if err != nil {
+			t.Fatalf("list audit: %v", err)
+		}
+		n := 0
+		for _, ev := range events {
+			if ev.Kind != AuditAppMetadataUpdate {
+				continue
+			}
+			if ev.Version != "" || ev.Channel != "" || ev.ActorSub != "pub-a" {
+				t.Fatalf("app metadata audit event=%+v", ev)
+			}
+			n++
+		}
+		return n
+	}
+	if n := countAppAudit(); n != 1 {
+		t.Fatalf("app metadata audit count=%d want 1", n)
+	}
+	// Identical content updates updated_at but appends no audit row.
+	again, err := repo.UpsertAppMetadata(ctx, appMeta, "pub-a", "pub-a-name", now.Add(time.Hour))
+	if err != nil || !again.UpdatedAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("re-upsert app metadata: %+v err=%v", again, err)
+	}
+	if n := countAppAudit(); n != 1 {
+		t.Fatalf("idempotent app metadata audit count=%d want 1", n)
+	}
+	// Changed content appends one more audit row.
+	appMeta.License = "Apache-2.0"
+	if _, err := repo.UpsertAppMetadata(ctx, appMeta, "pub-a", "pub-a-name", now.Add(2*time.Hour)); err != nil {
+		t.Fatalf("change app metadata: %v", err)
+	}
+	if n := countAppAudit(); n != 2 {
+		t.Fatalf("changed app metadata audit count=%d want 2", n)
 	}
 }

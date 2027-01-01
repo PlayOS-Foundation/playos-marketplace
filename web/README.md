@@ -82,15 +82,41 @@ front page.
   class contract and that no portal stylesheet re-declares canonical tokens.
   `marketplace-verify.yml` runs the logic tests and the token check in its `portal assets` step.
 
-## Browser tests (Sprint 144)
+## Rich app pages (Sprint 146)
 
-`web-test/` holds the committed Playwright suite (dev/CI only, outside the embedded `web/`
-tree): `tests/portal.spec.js` (the Sprint 142 smoke checks against `fixtures/catalog.json` —
-pagination, malformed notice, store identity, URL state, reload/back/scroll restore, handoff
-with no second catalog request, `If-None-Match`/304, offline banner, no-match clear,
-role-gated account menu, signed-out guest browse, deep link and the `/app.html?id=` →
-`/app/<id>` redirect), `tests/a11y.spec.js` (axe, 0 serious/critical on catalog, signed-out
-front, detail and 404) and `tests/visual.spec.js` with baselines in
+- `/app/<app_id>` is server-rendered: `marketplaced` injects an escaped head (title,
+  description, canonical, Open Graph/Twitter, JSON-LD `SoftwareApplication`) between the
+  `<!-- portal-head-start -->` / `<!-- portal-head-end -->` markers of the embedded
+  `web/app.html` and preserves `data-page="app"`, `#app-detail`, script tags and the
+  `connect-src 'self' https://auth.playos.dev;` CSP substring (dev-origin CSP injection still
+  applies). `/app.html?id=<id>` is a 302 to `/app/<id>`; `/app/<id>/` works too.
+- New routes: `GET /app/<app_id>/og.png` (1200×630 stdlib PNG with ETag/`public, max-age=3600`
+  and monogram fallback), `GET /robots.txt`, `GET /sitemap.xml` (prod-published apps only).
+- The detail page consumes the Sprint 145 metadata (`GET /api/v1/marketplace/apps/{id}` and
+  `/api/v1/marketplace/meta.json`) and renders publisher, category chips, long description,
+  release notes, version history, screenshots + lightbox, related rows, install guidance and
+  a sideload disclosure. The signed catalog stays authoritative for version/size/sha256/url.
+- Screenshot URLs are allowlisted to `store.playos.dev` or the page origin (the CSP
+  `img-src` allowlist) and rendered with `loading="lazy"` + `referrerpolicy="no-referrer"`.
+- Catalog: category chips (`?category=`) and "Recently updated" sort (`?sort=updated`) from
+  `meta.json`; hidden/disabled when metadata is unavailable. View Transitions are
+  progressive (`startViewTransition` / `@view-transition`) and disabled under reduced motion.
+- Asset versions: `portal.css?v=7`, `portal.js?v=6`, `config.js?v=3`, `tokens.css?v=1` —
+  bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`.
+
+## Browser tests (Sprint 144, extended by Sprint 146)
+
+`web-test/` holds the committed Playwright + Lighthouse tooling (dev/CI only, outside the
+embedded `web/` tree): `tests/portal.spec.js` (the Sprint 142 smoke checks against
+`fixtures/catalog.json` — pagination, malformed notice, store identity, URL state,
+reload/back/scroll restore, handoff with no second catalog request, `If-None-Match`/304,
+offline banner, no-match clear, role-gated account menu, signed-out guest browse, deep link
+and the `/app.html?id=` → `/app/<id>` redirect), `tests/detail.spec.js` (Sprint 146: rich
+detail from `fixtures/app-detail.json` + `fixtures/meta.json`, catalog precedence over
+conflicting metadata, screenshots lightbox with keyboard/Escape and focus restore, related
+rows, category chips + Recently updated sort with URL state, metadata-less fallback, View
+Transitions gated on reduced motion), `tests/a11y.spec.js` (axe, 0 serious/critical on
+catalog, signed-out front, detail and 404) and `tests/visual.spec.js` with baselines in
 `tests/visual.spec.js-snapshots/`.
 
 ```sh
@@ -98,13 +124,24 @@ cd web-test
 npm ci
 npx playwright install chromium
 npx playwright test
+python3 serve.py 8142 &          # fixture server for Lighthouse (web/ + fixtures/*.json)
+CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \
+  npx lhci autorun --config=lighthouserc.json          # mobile
+CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \
+  npx lhci autorun --config=lighthouserc.desktop.json  # desktop
 ```
 
-The config serves `web/` with `python3 -m http.server 8142 --directory ../web` and the specs
-route `/auth/session`, `/api/v1/marketplace/store` and the catalog (all external hosts are
-aborted). `PORT` overrides 8142 locally. Refresh baselines only with evidence:
-`npx playwright test tests/visual.spec.js --update-snapshots`.
+The Playwright config serves `web/` with `python3 -m http.server 8142 --directory ../web` and
+the specs route `/auth/session`, `/api/v1/marketplace/store`, the catalog, `meta.json` and
+`/api/v1/marketplace/apps/*` (all external hosts are aborted); `support.js` exposes
+`installRoutes`/`openCatalog`. `serve.py` is the fixture server used by Lighthouse (and manual
+previews): it serves `web/` plus the fixture endpoints same-origin. `PORT` overrides 8142
+locally. Refresh baselines only with evidence: `npx playwright test tests/visual.spec.js
+--update-snapshots`.
 
-Asset versions: `portal.css?v=6`, `portal.js?v=5`, `config.js?v=3`, `tokens.css?v=1` —
-bump them in the three portal pages **and** `internal/httpapi/portal_test.go` when the
-stylesheet or script changes.
+Lighthouse budgets (S146, `lighthouserc.json` mobile + `lighthouserc.desktop.json` desktop):
+performance ≥0.85, accessibility ≥0.95, best-practices ≥0.90, SEO ≥0.90, LCP ≤2000 ms,
+CLS ≤0.05, TBT ≤200 ms, script ≤81,920 B, stylesheet ≤51,200 B, image ≤819,200 B; external
+hosts (`auth.playos.dev`, `store.playos.dev`) are blocked, `is-on-https` is skipped for the
+local HTTP server and Chrome runs with `--no-sandbox`. `marketplace-verify.yml` runs the
+Playwright suite and both Lighthouse configs.
