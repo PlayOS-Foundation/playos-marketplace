@@ -118,7 +118,7 @@ func TestPostgresRepository(t *testing.T) {
 		t.Fatalf("list app metadata: %+v err=%v", metaList, err)
 	}
 	countAppAudit := func() int {
-		events, err := repo.ListAudit(ctx, appMeta.AppID, "", 50)
+		events, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, Limit: 50})
 		if err != nil {
 			t.Fatalf("list audit: %v", err)
 		}
@@ -152,5 +152,22 @@ func TestPostgresRepository(t *testing.T) {
 	}
 	if n := countAppAudit(); n != 2 {
 		t.Fatalf("changed app metadata audit count=%d want 2", n)
+	}
+	// Audit filters/pagination (Sprint 147): kind, actor_sub, limit/offset.
+	auditFiltered, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, Kind: AuditAppMetadataUpdate, Limit: 1})
+	if err != nil || len(auditFiltered) != 1 || auditFiltered[0].Kind != AuditAppMetadataUpdate {
+		t.Fatalf("audit kind filter: %+v err=%v", auditFiltered, err)
+	}
+	auditPage, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, Kind: AuditAppMetadataUpdate, Limit: 1, Offset: 1})
+	if err != nil || len(auditPage) != 1 || auditPage[0].ID == auditFiltered[0].ID {
+		t.Fatalf("audit offset page: %+v err=%v", auditPage, err)
+	}
+	auditByActor, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, ActorSub: "pub-a", Limit: 10})
+	if err != nil || len(auditByActor) < 2 {
+		t.Fatalf("audit actor filter: %+v err=%v", auditByActor, err)
+	}
+	auditNoActor, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, ActorSub: "nobody", Limit: 10})
+	if err != nil || len(auditNoActor) != 0 {
+		t.Fatalf("audit actor filter (other): %+v err=%v", auditNoActor, err)
 	}
 }

@@ -61,6 +61,11 @@ The historical `.play` extension is superseded by **`.gpk`**.
   `GET .../channels`, `PUT .../metadata`, `GET admin/audit`; `catalog.json?channel=`
   serves signed per-channel `catalog-v1` documents (official default stays prod-only);
   `PLAYOS_MARKETPLACE_CLIENTS` default is `playos-web,playos-publisher,playos-cli`.
+  **S147:** `GET /api/v1/marketplace/admin/audit` gained additive `kind` (validated against
+  `channel_publish|channel_unpublish|metadata_update|app_metadata_update`), `actor_sub` and
+  `offset` parameters (`market.AuditQuery` on `Repository.ListAudit`, Postgres + memory);
+  OpenAPI updated; the publisher console itself (`auth.playos.dev/publisher`) is hosted by
+  the `playos-cloud` BFF, which proxies `/publisher/api/marketplace/*` here.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
   builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
   uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`

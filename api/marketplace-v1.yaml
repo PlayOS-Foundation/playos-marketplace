@@ -464,7 +464,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/marketplace/admin/audit:
     get:
-      summary: List marketplace channel/metadata audit events (admin only)
+      summary: List marketplace audit events (admin only; filterable and paged, Sprint 147)
       parameters:
         - name: app_id
           in: query
@@ -472,9 +472,18 @@ paths:
         - name: version
           in: query
           schema: {type: string}
+        - name: kind
+          in: query
+          schema: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update]}
+        - name: actor_sub
+          in: query
+          schema: {type: string}
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 200, default: 100}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
       responses:
         '200':
           description: Audit events (newest first)

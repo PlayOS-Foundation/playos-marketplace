@@ -1940,7 +1940,29 @@ func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	events, err := s.repo.ListAudit(r.Context(), r.URL.Query().Get("app_id"), r.URL.Query().Get("version"), limit)
+	offset := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 1000000 {
+			writeError(w, http.StatusBadRequest, "bad_request", "offset must be a non-negative integer")
+			return
+		}
+		offset = n
+	}
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	if kind != "" && kind != market.AuditChannelPublish && kind != market.AuditChannelUnpublish &&
+		kind != market.AuditMetadataUpdate && kind != market.AuditAppMetadataUpdate {
+		writeError(w, http.StatusBadRequest, "bad_request", "kind must be channel_publish, channel_unpublish, metadata_update or app_metadata_update")
+		return
+	}
+	events, err := s.repo.ListAudit(r.Context(), market.AuditQuery{
+		AppID:    r.URL.Query().Get("app_id"),
+		Version:  r.URL.Query().Get("version"),
+		Kind:     kind,
+		ActorSub: r.URL.Query().Get("actor_sub"),
+		Limit:    limit,
+		Offset:   offset,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
 		return

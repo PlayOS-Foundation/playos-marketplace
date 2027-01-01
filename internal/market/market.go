@@ -106,6 +106,16 @@ type AuditEvent struct {
 	CreatedAt time.Time
 }
 
+// AuditQuery filters the marketplace audit log (Sprint 147: additive kind/actor/offset).
+type AuditQuery struct {
+	AppID    string
+	Version  string
+	Kind     string
+	ActorSub string
+	Limit    int
+	Offset   int
+}
+
 // AppMetadata is the unsigned app-level storefront metadata (Sprint 145).
 type AppMetadata struct {
 	AppID           string
@@ -147,7 +157,7 @@ type Repository interface {
 	SetChannel(ctx context.Context, appID, version, channel string, active bool, actorSub, actorName string, now time.Time) (*Package, error)
 	ListChannels(ctx context.Context, appID, version string) ([]string, error)
 	UpdateMetadata(ctx context.Context, appID, version, notes string, categories []string, actorSub, actorName string, now time.Time) (*Package, error)
-	ListAudit(ctx context.Context, appID, version string, limit int) ([]AuditEvent, error)
+	ListAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, error)
 	// App-level storefront metadata (Sprint 145).
 	GetAppMetadata(ctx context.Context, appID string) (*AppMetadata, error)
 	UpsertAppMetadata(ctx context.Context, m *AppMetadata, actorSub, actorName string, now time.Time) (*AppMetadata, error)
@@ -503,23 +513,38 @@ func stringsJoin(parts []string) string {
 	return out
 }
 
-func (r *PostgresRepository) ListAudit(ctx context.Context, appID, version string, limit int) ([]AuditEvent, error) {
+func (r *PostgresRepository) ListAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, error) {
+	limit := q.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 200
+	}
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
 	}
 	query := `SELECT id, kind, app_id, version, channel, actor_sub, actor_name, detail, created_at
 		FROM marketplace_audit WHERE 1=1`
 	args := []any{}
-	if appID != "" {
-		args = append(args, appID)
+	if q.AppID != "" {
+		args = append(args, q.AppID)
 		query += fmt.Sprintf(" AND app_id=$%d", len(args))
 	}
-	if version != "" {
-		args = append(args, version)
+	if q.Version != "" {
+		args = append(args, q.Version)
 		query += fmt.Sprintf(" AND version=$%d", len(args))
 	}
+	if q.Kind != "" {
+		args = append(args, q.Kind)
+		query += fmt.Sprintf(" AND kind=$%d", len(args))
+	}
+	if q.ActorSub != "" {
+		args = append(args, q.ActorSub)
+		query += fmt.Sprintf(" AND actor_sub=$%d", len(args))
+	}
 	args = append(args, limit)
-	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args))
+	limitArg := len(args)
+	args = append(args, offset)
+	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d", limitArg, len(args))
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -912,19 +937,35 @@ func (m *MemoryRepository) UpdateMetadata(_ context.Context, appID, version, not
 	return clonePackage(p), nil
 }
 
-func (m *MemoryRepository) ListAudit(_ context.Context, appID, version string, limit int) ([]AuditEvent, error) {
+func (m *MemoryRepository) ListAudit(_ context.Context, q AuditQuery) ([]AuditEvent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	limit := q.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	out := make([]AuditEvent, 0)
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	out := make([]AuditEvent, 0, limit)
+	skipped := 0
 	for i := len(m.audit) - 1; i >= 0 && len(out) < limit; i-- {
 		ev := m.audit[i]
-		if appID != "" && ev.AppID != appID {
+		if q.AppID != "" && ev.AppID != q.AppID {
 			continue
 		}
-		if version != "" && ev.Version != version {
+		if q.Version != "" && ev.Version != q.Version {
+			continue
+		}
+		if q.Kind != "" && ev.Kind != q.Kind {
+			continue
+		}
+		if q.ActorSub != "" && ev.ActorSub != q.ActorSub {
+			continue
+		}
+		if skipped < offset {
+			skipped++
 			continue
 		}
 		out = append(out, ev)
