@@ -497,10 +497,12 @@
       button.setAttribute("aria-haspopup", "menu");
       button.setAttribute("aria-expanded", "false");
       button.setAttribute("aria-label", "Account menu for " + username);
-      button.appendChild(el("span", "auth-avatar", initialFor(username)));
+      var avatar = el("span", "auth-avatar");
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.setAttribute("data-initial", initialFor(username));
+      button.appendChild(avatar);
       button.appendChild(el("span", "auth-menu-name", username));
       var caret = el("span", "auth-menu-caret");
-      caret.textContent = "▾";
       caret.setAttribute("aria-hidden", "true");
       button.appendChild(caret);
 

@@ -1,0 +1,14 @@
+{
+  "name": "playos-marketplace-web-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Dev/CI browser checks for the PlayOS Store portal: Playwright smoke, axe and visual baselines (Sprint 144)",
+  "scripts": {
+    "test": "playwright test",
+    "test:update": "playwright test --update-snapshots"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1"
+  }
+}

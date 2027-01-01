@@ -9,6 +9,7 @@ on:
       - 'deploy/**'
       - 'worker/**'
       - 'web/**'
+      - 'web-test/**'
       - 'Dockerfile'
       - 'go.mod'
       - 'go.sum'
@@ -21,6 +22,7 @@ on:
       - 'deploy/**'
       - 'worker/**'
       - 'web/**'
+      - 'web-test/**'
       - 'Dockerfile'
       - 'go.mod'
       - 'go.sum'
@@ -54,6 +56,17 @@ jobs:
           bash web/tools/check-web-tokens.sh
           test -s web/index.html && test -s web/app.html && test -s web/notfound.html
           grep -q 'Content-Security-Policy' web/index.html
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-test/package-lock.json
+      - name: portal browser tests
+        working-directory: web-test
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
 
   worker-verify:
     runs-on: ubuntu-latest

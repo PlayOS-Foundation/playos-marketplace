@@ -81,3 +81,30 @@ front page.
 - `bash web/tools/check-web-tokens.sh` checks the vendored tokens pin, the shared component
   class contract and that no portal stylesheet re-declares canonical tokens.
   `marketplace-verify.yml` runs the logic tests and the token check in its `portal assets` step.
+
+## Browser tests (Sprint 144)
+
+`web-test/` holds the committed Playwright suite (dev/CI only, outside the embedded `web/`
+tree): `tests/portal.spec.js` (the Sprint 142 smoke checks against `fixtures/catalog.json` —
+pagination, malformed notice, store identity, URL state, reload/back/scroll restore, handoff
+with no second catalog request, `If-None-Match`/304, offline banner, no-match clear,
+role-gated account menu, signed-out guest browse, deep link and the `/app.html?id=` →
+`/app/<id>` redirect), `tests/a11y.spec.js` (axe, 0 serious/critical on catalog, signed-out
+front, detail and 404) and `tests/visual.spec.js` with baselines in
+`tests/visual.spec.js-snapshots/`.
+
+```sh
+cd web-test
+npm ci
+npx playwright install chromium
+npx playwright test
+```
+
+The config serves `web/` with `python3 -m http.server 8142 --directory ../web` and the specs
+route `/auth/session`, `/api/v1/marketplace/store` and the catalog (all external hosts are
+aborted). `PORT` overrides 8142 locally. Refresh baselines only with evidence:
+`npx playwright test tests/visual.spec.js --update-snapshots`.
+
+Asset versions: `portal.css?v=6`, `portal.js?v=5`, `config.js?v=3`, `tokens.css?v=1` —
+bump them in the three portal pages **and** `internal/httpapi/portal_test.go` when the
+stylesheet or script changes.
