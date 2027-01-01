@@ -89,6 +89,11 @@ The historical `.play` extension is superseded by **`.gpk`**.
   `PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC` (empty in production) — static HTML carries
   the production `connect-src` only. `portal.js` exports pure helpers on `module.exports`
   for the Node tests and skips boot when there is no DOM.
+  **S143 additions:** `web/assets/tokens.css` (vendored byte-identical copy of
+  `playos-foundation/site/assets/tokens.css`, pinned in `web/tools/check-web-tokens.sh`),
+  WOFF2-only `@font-face` + font preloads, pointer-gated hover rules and token-based motion
+  timings (`playos-foundation/docs/web-motion.md`, `--motion-*`). Bump `portal.css` asset
+  version in the three pages and `portal_test.go` when the stylesheet changes.
 - **VPS storage/deployment:** Sprint 118 (`playos-cloud` identity compose/Caddy + dedicated
   Hetzner volume at `/srv/marketplace`, `store.playos.dev`); `marketplaced` uses
   `PLAYOS_MARKETPLACE_STORE_KEY[_FILE]` and `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS`.

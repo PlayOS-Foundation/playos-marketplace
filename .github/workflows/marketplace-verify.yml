@@ -50,6 +50,8 @@ jobs:
         run: |
           node --check web/assets/portal.js
           node --check web/assets/config.js
+          node web/tests/portal_logic_test.js
+          bash web/tools/check-web-tokens.sh
           test -s web/index.html && test -s web/app.html && test -s web/notfound.html
           grep -q 'Content-Security-Policy' web/index.html
 

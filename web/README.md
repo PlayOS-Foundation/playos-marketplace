@@ -13,9 +13,13 @@ signs players in with their PlayOSUniverse account at `auth.playos.dev`.
 - `app.html` — app detail and `.gpk` download (`/app/<app_id>`, also reachable as
   `app.html?id=<app_id>` which forwards to the canonical URL client-side)
 - `notfound.html` — themed 404 page (served for unknown/invalid `/app/<app_id>`)
-- `assets/portal.css` — PlayOS/OpenXMB theme (palette tokens, glass cards, nav, footer,
-  focus ring, account menu, verification disclosure, touch-target sizing)
-- `assets/fonts/` — Space Grotesk + IBM Plex Sans/Mono (OFL, from the Foundation site)
+- `assets/tokens.css` — vendored design tokens (byte-identical copy of
+  `playos-foundation/site/assets/tokens.css`; linked before `portal.css`)
+- `assets/portal.css` — PlayOS/OpenXMB theme (glass cards, nav, footer, focus ring, account
+  menu, verification disclosure, touch-target sizing; consumes the tokens)
+- `assets/fonts/` — Space Grotesk + IBM Plex Sans/Mono WOFF2 subsets (OFL, from the Foundation
+  site; `@font-face` uses WOFF2 only)
+- `tools/check-web-tokens.sh` — vendored tokens pin, no token re-declarations, shared classes
 - `assets/config.js` — `PLAYOS_AUTH_ORIGIN`, `PLAYOS_CATALOG_URL`
 - `assets/portal.js` — catalog loading, URL query state, cache, detail view, session header
 - `tests/portal_logic_test.js` — Node logic tests for the pure helpers (no browser needed)
@@ -74,3 +78,6 @@ front page.
   injection), shell landmarks/controls and unchanged API endpoints.
 - `node --check assets/portal.js` and `node web/tests/portal_logic_test.js` cover the JS
   syntax and the pure URL-state/cache/version/sort/filter/role helpers.
+- `bash web/tools/check-web-tokens.sh` checks the vendored tokens pin, the shared component
+  class contract and that no portal stylesheet re-declares canonical tokens.
+  `marketplace-verify.yml` runs the logic tests and the token check in its `portal assets` step.

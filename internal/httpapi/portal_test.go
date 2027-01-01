@@ -116,7 +116,7 @@ func TestPortalAppDetailAndNotFound(t *testing.T) {
 		t.Fatalf("app page content-type=%q", ct)
 	}
 	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=4`) ||
-		!strings.Contains(string(body), `/assets/portal.css?v=4`) {
+		!strings.Contains(string(body), `/assets/portal.css?v=5`) {
 		t.Fatalf("app page is not the portal shell")
 	}
 	// Trailing slash resolves the same app.
@@ -217,6 +217,7 @@ func TestPortalCSPAndShellMarkers(t *testing.T) {
 	html := string(body)
 	for _, want := range []string{
 		"connect-src 'self' https://auth.playos.dev;",
+		`<link rel="stylesheet" href="/assets/tokens.css?v=1">`,
 		`class="skip-link" href="#main"`,
 		`<main id="main">`,
 		`id="sort-select"`,
@@ -226,7 +227,7 @@ func TestPortalCSPAndShellMarkers(t *testing.T) {
 		`id="store-name-footer"`,
 		`id="catalog-notice"`,
 		"/assets/portal.js?v=4",
-		"/assets/portal.css?v=4",
+		"/assets/portal.css?v=5",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)
@@ -250,6 +251,7 @@ func TestPortalCSPAndShellMarkers(t *testing.T) {
 	appHTML := string(appBody)
 	for _, want := range []string{
 		"connect-src 'self' https://auth.playos.dev;",
+		`<link rel="stylesheet" href="/assets/tokens.css?v=1">`,
 		`class="skip-link" href="#main"`,
 		`<main id="main">`,
 		`id="back-link"`,
