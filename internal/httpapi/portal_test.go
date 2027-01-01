@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/PlayOS-Foundation/playos-marketplace/internal/config"
 )
 
 func TestPortalServesCatalogShellAndAssets(t *testing.T) {
@@ -21,7 +23,7 @@ func TestPortalServesCatalogShellAndAssets(t *testing.T) {
 		t.Fatalf("GET / cache-control=%q", cc)
 	}
 	html := string(body)
-	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=3", "Content-Security-Policy", "auth-area"} {
+	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=4", "Content-Security-Policy", "auth-area"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)
 		}
@@ -113,8 +115,8 @@ func TestPortalAppDetailAndNotFound(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Fatalf("app page content-type=%q", ct)
 	}
-	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=3`) ||
-		!strings.Contains(string(body), `/assets/portal.css?v=3`) {
+	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=4`) ||
+		!strings.Contains(string(body), `/assets/portal.css?v=4`) {
 		t.Fatalf("app page is not the portal shell")
 	}
 	// Trailing slash resolves the same app.
@@ -197,5 +199,100 @@ func TestPortalDoesNotChangeAPIOrExposeAssets(t *testing.T) {
 	resp, body = e.do(http.MethodGet, "/api/v1/marketplace/catalog.json", "", nil, "")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"catalog_version"`) {
 		t.Fatalf("catalog endpoint broken: %d %s", resp.StatusCode, body)
+	}
+}
+
+// S142: the portal shell carries the production CSP (no dev origins), the
+// accessibility landmarks, URL-state/sort/paging controls, the offline and
+// verification surfaces, and the ETag/cache/store-info logic in portal.js.
+func TestPortalCSPAndShellMarkers(t *testing.T) {
+	e := newTestEnv(t, nil)
+	pub := e.token("pub-a", "publisher")
+	e.uploadFixture(pub)
+	if resp, data := e.do(http.MethodPost, "/api/v1/marketplace/packages/"+fixtureApp+"/"+fixtureVersion+"/publish", pub, nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("publish status=%d body=%s", resp.StatusCode, data)
+	}
+
+	_, body := e.do(http.MethodGet, "/", "", nil, "")
+	html := string(body)
+	for _, want := range []string{
+		"connect-src 'self' https://auth.playos.dev;",
+		`class="skip-link" href="#main"`,
+		`<main id="main">`,
+		`id="sort-select"`,
+		`id="load-more"`,
+		`id="offline-banner"`,
+		`id="store-verify"`,
+		`id="store-name-footer"`,
+		`id="catalog-notice"`,
+		"/assets/portal.js?v=4",
+		"/assets/portal.css?v=4",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("index.html missing %q", want)
+		}
+	}
+	// The result count is the only live region; the grid is not re-announced per keystroke.
+	if !strings.Contains(html, `id="result-count" aria-live="polite"`) {
+		t.Fatalf("result-count is not the live region")
+	}
+	if strings.Contains(html, `id="catalog-list" aria-live`) {
+		t.Fatalf("catalog grid must not be an aria-live region")
+	}
+	// The served production HTML must not carry development origins.
+	for _, bad := range []string{"auth.lvh.me", "playos.lan", "localhost", "127.0.0.1"} {
+		if strings.Contains(html, bad) {
+			t.Fatalf("index.html leaks dev origin %q", bad)
+		}
+	}
+
+	_, appBody := e.do(http.MethodGet, "/app/"+fixtureApp, "", nil, "")
+	appHTML := string(appBody)
+	for _, want := range []string{
+		"connect-src 'self' https://auth.playos.dev;",
+		`class="skip-link" href="#main"`,
+		`<main id="main">`,
+		`id="back-link"`,
+		`id="offline-banner"`,
+		`id="store-verify"`,
+		`id="store-name-footer"`,
+	} {
+		if !strings.Contains(appHTML, want) {
+			t.Fatalf("app.html missing %q", want)
+		}
+	}
+	if strings.Contains(appHTML, "localhost") || strings.Contains(appHTML, "auth.lvh.me") {
+		t.Fatalf("app.html leaks dev origins")
+	}
+
+	_, jsBody := e.do(http.MethodGet, "/assets/portal.js", "", nil, "")
+	js := string(jsBody)
+	for _, want := range []string{
+		"If-None-Match",
+		"playos.catalog.v1:",
+		"/api/v1/marketplace/store",
+		`window.location.pathname === "/app.html"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("portal.js missing %q", want)
+		}
+	}
+}
+
+// S142: dev/LAN stacks can opt into extra connect-src origins through config;
+// the default production response and the 404 page never include them.
+func TestPortalCSPInjectsConfiguredDevOrigins(t *testing.T) {
+	e := newTestEnv(t, func(cfg *config.Config) {
+		cfg.PortalExtraConnectSrc = []string{"https://auth.lvh.me:18443", "http://localhost:*"}
+	})
+	_, body := e.do(http.MethodGet, "/", "", nil, "")
+	html := string(body)
+	want := "connect-src 'self' https://auth.playos.dev https://auth.lvh.me:18443 http://localhost:*;"
+	if !strings.Contains(html, want) {
+		t.Fatalf("configured dev origins were not injected into the portal CSP")
+	}
+	_, nf := e.do(http.MethodGet, "/app/com.example.missing", "", nil, "")
+	if strings.Contains(string(nf), "http://localhost:*") {
+		t.Fatalf("notfound page must not carry portal connect-src overrides")
 	}
 }

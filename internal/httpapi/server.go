@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -278,12 +279,26 @@ func portalAppIDValid(id string) bool {
 	return true
 }
 
+const portalCSPConnectBase = "connect-src 'self' https://auth.playos.dev;"
+
+// injectPortalCSP appends the configured extra connect-src sources (local/LAN stacks)
+// to the portal's Content-Security-Policy meta tag. The static HTML carries the
+// production policy only, so no development origins are ever served by default.
+func (s *Server) injectPortalCSP(body []byte) []byte {
+	if len(s.cfg.PortalExtraConnectSrc) == 0 || !bytes.Contains(body, []byte(portalCSPConnectBase)) {
+		return body
+	}
+	replacement := "connect-src 'self' https://auth.playos.dev " + strings.Join(s.cfg.PortalExtraConnectSrc, " ") + ";"
+	return bytes.Replace(body, []byte(portalCSPConnectBase), []byte(replacement), 1)
+}
+
 func (s *Server) servePortalPage(w http.ResponseWriter, r *http.Request, name string, status int) {
 	body, err := fs.ReadFile(webui.FS(), name)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
+	body = s.injectPortalCSP(body)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

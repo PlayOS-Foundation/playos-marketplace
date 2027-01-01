@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>App — PlayOS Store</title>
   <meta name="description" content="App details from the official PlayOS Store catalog.">
   <meta property="og:title" content="PlayOS Store — app">
@@ -11,15 +12,17 @@
   <meta property="og:image" content="https://playos.dev/assets/og.png">
   <meta name="theme-color" content="#06142e">
   <meta name="robots" content="noindex">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://store.playos.dev; style-src 'self'; script-src 'self'; connect-src 'self' https://auth.playos.dev https://auth.lvh.me:18443 https://playos.lan:8443 http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://store.playos.dev; style-src 'self'; script-src 'self'; connect-src 'self' https://auth.playos.dev; base-uri 'none'; form-action 'self'; object-src 'none'">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306142e'/%3E%3Cpath d='M12 10.5v11l10-5.5z' fill='%235cc8ff'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/assets/portal.css?v=3">
+  <link rel="stylesheet" href="/assets/portal.css?v=4">
   <script defer src="/assets/config.js?v=3"></script>
-  <script defer src="/assets/portal.js?v=3"></script>
+  <script defer src="/assets/portal.js?v=4"></script>
 </head>
 <body data-page="app">
 
-  <nav class="nav">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <nav class="nav" aria-label="Main">
     <div class="wrap nav-inner">
       <a class="brand" href="/" aria-label="PlayOS Store home">
         <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
@@ -42,16 +45,30 @@
     </div>
   </nav>
 
-  <main>
+  <main id="main">
     <section>
       <div class="wrap">
-        <a class="back-link" href="/">← Back to the store</a>
+        <a class="back-link" id="back-link" href="/">← Back to the store</a>
+        <div class="offline-banner" id="offline-banner" role="status" hidden>
+          Offline — showing the last known catalog.
+        </div>
         <div id="app-detail" aria-live="polite">
           <div class="state">
             <h2>Loading app…</h2>
             <p>Fetching details from the PlayOS Store catalog.</p>
           </div>
         </div>
+
+        <details class="store-verify" id="store-verify">
+          <summary>How downloads are verified</summary>
+          <div class="store-verify-body">
+            <p><strong id="store-verify-name">PlayOS Store</strong> publishes a signed catalog and signed <code>.gpk</code> packages. The catalog is signed by the store key, and every package carries a signature plus per-file SHA-256 and Merkle checksums that the PlayOS Store verifies before installing.</p>
+            <p class="store-verify-meta">Store key fingerprint: <code id="store-key-fingerprint">—</code></p>
+            <p class="store-verify-meta">Catalog published: <span data-catalog-generated>—</span></p>
+            <p><a href="https://playos-foundation.github.io/playos-spec/package-format.html" target="_blank" rel="noopener">Read the package format specification</a></p>
+          </div>
+        </details>
+
         <noscript>
           <div class="state">
             <h2>JavaScript is required</h2>
@@ -74,7 +91,7 @@
             <span class="brand-name">PlayOS</span>
             <span class="brand-sub">Store</span>
           </a>
-          <p>The official PlayOS Store — games packaged as signed .gpk bundles for your handheld.</p>
+          <p>The official PlayOS Store — games packaged as signed .gpk bundles for your handheld. Served by <span id="store-name-footer">PlayOS Store</span>.</p>
         </div>
         <div class="footer-col">
           <h4>Store</h4>

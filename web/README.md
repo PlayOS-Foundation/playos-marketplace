@@ -1,24 +1,57 @@
-# PlayOS Store web portal (Sprint 133)
+# PlayOS Store web portal (Sprint 133, extended by Sprint 142)
 
 Static, dependency-free player storefront for `https://store.playos.dev`, embedded into
 `marketplaced` (`embed.go` → `FS()`). It reads the signed catalog from the same origin
-(`/api/v1/marketplace/catalog.json`) and signs players in with their PlayOSUniverse
-account at `auth.playos.dev`.
+(`/api/v1/marketplace/catalog.json`), store identity from `/api/v1/marketplace/store`, and
+signs players in with their PlayOSUniverse account at `auth.playos.dev`.
 
 ## Layout
 
 - `index.html` — signed-out front page (Sign in / Create account through playos.dev) +
-  catalog grid with search/filter and PlayOSUniverse sign-in header
-- `app.html` — app detail and `.gpk` download (`app.html?id=<app_id>`, also served at
-  `/app/<app_id>` by `marketplaced`)
+  catalog grid with search, type filter, sort, "Load more" paging, offline/notice banners
+  and the "How downloads are verified" disclosure
+- `app.html` — app detail and `.gpk` download (`/app/<app_id>`, also reachable as
+  `app.html?id=<app_id>` which forwards to the canonical URL client-side)
 - `notfound.html` — themed 404 page (served for unknown/invalid `/app/<app_id>`)
-- `assets/portal.css` — PlayOS/OpenXMB theme copied from `playos-foundation/site/assets/style.css`
-  (palette tokens, glass cards, nav, footer, focus ring)
-- `assets/fonts/` — Space Grotesk + IBM Plex Sans/Mono (OFL, copied from the Foundation site
-  with licenses)
+- `assets/portal.css` — PlayOS/OpenXMB theme (palette tokens, glass cards, nav, footer,
+  focus ring, account menu, verification disclosure, touch-target sizing)
+- `assets/fonts/` — Space Grotesk + IBM Plex Sans/Mono (OFL, from the Foundation site)
 - `assets/config.js` — `PLAYOS_AUTH_ORIGIN`, `PLAYOS_CATALOG_URL`
-- `assets/portal.js` — catalog loading (latest version per `app_id` using the device's
-  `ps_version_cmp` ordering), rendering, detail view, session header
+- `assets/portal.js` — catalog loading, URL query state, cache, detail view, session header
+- `tests/portal_logic_test.js` — Node logic tests for the pure helpers (no browser needed)
+
+## Behaviour (Sprint 142)
+
+- **Canonical URLs:** catalog cards link to `/app/<app_id>`; `/app.html?id=<id>` redirects
+  client-side to the canonical path. In `?catalog=` preview mode cards keep using
+  `app.html?id=…&catalog=…`.
+- **URL state:** `?q=`, `?type=` and `?sort=name|size` (default `name`) live in the query
+  string. Typing uses `history.replaceState`; filter/sort changes use `pushState`; back and
+  forward restore controls, results and scroll position (scroll is saved in
+  `history.state.scrollY` before leaving and restored after the first render). Unknown
+  query params (including `catalog`) are preserved.
+- **Catalog cache:** the last catalog is cached in `localStorage` under
+  `playos.catalog.v1:<catalog URL>` as `{etag, bodyHash, generatedAt, items, savedAt}`.
+  Cached data paints immediately and is revalidated with `If-None-Match`; a `304` (or an
+  unchanged body hash) does not re-render. When a refresh fails and a cached catalog exists,
+  the cached catalog stays visible with an "Offline — showing the last known catalog" banner.
+- **Detail hand-off:** clicking a card stores the catalog in `sessionStorage` so the detail
+  page renders without a second catalog request; deep links read the cache (painting
+  immediately and revalidating in the background) or fetch the catalog.
+- **Store identity:** `/api/v1/marketplace/store` supplies the store name, store key
+  fingerprint and official/community status (footer, verification disclosure, detail badge
+  and Source cell). `/api/v1/marketplace/store` failures fall back to "PlayOS Store".
+- **Session menu:** `/auth/session` returns `{enabled, authenticated, sub, email, username,
+  roles}` (roles are the caller's own realm roles). The signed-in header opens an account
+  menu with **Publisher console** (`auth.playos.dev/publisher`) only when `roles` contains
+  `publisher` or `admin`, plus Log out.
+- **States:** distinct empty / no-match (with Clear filters) / offline / unavailable states;
+  a notice reports entries that could not be shown; the result count is the only `aria-live`
+  region.
+- **CSP:** the static HTML ships the production policy (`connect-src 'self'
+  https://auth.playos.dev`). For local/LAN stacks, `marketplaced` injects extra connect-src
+  origins from `PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC` (comma-separated, validated
+  http(s) origins or `'self'`; empty in production — `test-public-local.sh` sets it).
 
 ## Local preview
 
@@ -29,16 +62,15 @@ python3 -m http.server 8000
 # open http://localhost:8000/?catalog=catalog.json
 ```
 
-`?catalog=` overrides the catalog URL for standalone preview (do not commit `catalog.json`).
-Opening `/` signed-out shows the Store front page (Sign in / Create account via the
-PlayOS-themed Keycloak login/register flow with `?next=`, or "Browse the catalog without
-signing in").
-Icons and package links point at `https://store.playos.dev` and are allowed by the CSP.
-Sign-in needs the BFF (`auth.playos.dev`) with CORS for the preview origin and
-`PLAYOS_WEB_ALLOWED_NEXT_ORIGINS`/`PLAYOS_WEB_CORS_ORIGINS`; otherwise the front page's
-Sign in buttons still lead to the playos.dev sign-in page.
+`?catalog=` overrides the catalog URL for standalone preview (do not commit `catalog.json`);
+network calls to the store API (`/api/v1/marketplace/store`, `/auth/session`) simply fail
+and fall back to their neutral defaults in preview. Opening `/` signed-out shows the Store
+front page.
 
 ## Tests
 
-`go test ./internal/httpapi/` (root module) covers `/`, `/app/<id>`, `/assets/*`,
-traversal rejection, 404 pages and unchanged API endpoints. JS syntax: `node --check assets/portal.js`.
+- `go test ./internal/httpapi/` (root module) covers `/`, `/app/<id>`, `/app.html?id=`,
+  `/assets/*`, traversal rejection, 404 pages, the production CSP (and configured dev-origin
+  injection), shell landmarks/controls and unchanged API endpoints.
+- `node --check assets/portal.js` and `node web/tests/portal_logic_test.js` cover the JS
+  syntax and the pure URL-state/cache/version/sort/filter/role helpers.

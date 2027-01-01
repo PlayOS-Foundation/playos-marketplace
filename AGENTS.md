@@ -80,7 +80,15 @@ The historical `.play` extension is superseded by **`.gpk`**.
   links the package `url`, validates/escapes catalog strings and URLs, and talks to the
   `auth.playos.dev` BFF for player sign-in (allowlisted `next` + exact-origin CORS).
   Preview: `web/README.md` (`python3 -m http.server` with `?catalog=catalog.json`); tests
-  `internal/httpapi/portal_test.go`.
+  `internal/httpapi/portal_test.go` and `node web/tests/portal_logic_test.js`.
+  **S142 additions:** URL query state (`q`/`type`/`sort`) with history + scroll restore,
+  `localStorage` catalog cache with `If-None-Match` revalidation and offline banner,
+  sessionStorage hand-off to the detail page, canonical `/app/<app_id>` (client redirect from
+  `/app.html?id=`), store identity/key fingerprint via `/api/v1/marketplace/store`, account
+  menu with Publisher link from `/auth/session` `roles`, and server-side CSP injection of
+  `PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC` (empty in production) — static HTML carries
+  the production `connect-src` only. `portal.js` exports pure helpers on `module.exports`
+  for the Node tests and skips boot when there is no DOM.
 - **VPS storage/deployment:** Sprint 118 (`playos-cloud` identity compose/Caddy + dedicated
   Hetzner volume at `/srv/marketplace`, `store.playos.dev`); `marketplaced` uses
   `PLAYOS_MARKETPLACE_STORE_KEY[_FILE]` and `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS`.

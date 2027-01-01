@@ -18,6 +18,10 @@ const DefaultAllowedPubKey = "ac908bc7d69f3a582c2f62c54b231a9ff2b9814983af3355cf
 
 var storeIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// portalConnectSrcRe matches one CSP connect-src source expression accepted for the
+// portal pages: 'self' or an http(s) origin (a wildcard port is allowed for local dev).
+var portalConnectSrcRe = regexp.MustCompile(`^(https?://[A-Za-z0-9.\-]+(:[0-9]+|:\*)?|'self')$`)
+
 // Config is the service configuration.
 type Config struct {
 	DatabaseURL         string
@@ -37,6 +41,9 @@ type Config struct {
 	MaxAPIVersion       int
 	Architectures       []string
 	DeltaMaxBases       int
+	// PortalExtraConnectSrc lists additional connect-src sources injected into the
+	// portal Content-Security-Policy meta tag (local/LAN stacks only; empty in production).
+	PortalExtraConnectSrc []string
 }
 
 // Load reads configuration from the process environment.
@@ -51,17 +58,18 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		return def
 	}
 	cfg := Config{
-		DatabaseURL:   get("DATABASE_URL", ""),
-		HTTPAddr:      get("PLAYOS_HTTP_ADDR", ":8080"),
-		DataDir:       get("PLAYOS_MARKETPLACE_DATA_DIR", "/srv/marketplace"),
-		PublicBaseURL: strings.TrimRight(get("PLAYOS_MARKETPLACE_PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
-		StoreID:       get("PLAYOS_MARKETPLACE_STORE_ID", "official"),
-		StoreName:     get("PLAYOS_MARKETPLACE_STORE_NAME", "PlayOS Store"),
-		Issuer:        strings.TrimRight(get("PLAYOS_MARKETPLACE_ISSUER", "https://auth.playos.dev/realms/playos"), "/"),
-		JWKSURL:       get("PLAYOS_MARKETPLACE_JWKS_URL", "http://keycloak:8080/realms/playos/protocol/openid-connect/certs"),
-		Clients:       splitCSV(get("PLAYOS_MARKETPLACE_CLIENTS", "playos-web,playos-publisher,playos-cli")),
-		MaxAPIVersion: 1,
-		Architectures: splitCSV(get("PLAYOS_MARKETPLACE_ARCHITECTURES", "x86_64")),
+		DatabaseURL:           get("DATABASE_URL", ""),
+		HTTPAddr:              get("PLAYOS_HTTP_ADDR", ":8080"),
+		DataDir:               get("PLAYOS_MARKETPLACE_DATA_DIR", "/srv/marketplace"),
+		PublicBaseURL:         strings.TrimRight(get("PLAYOS_MARKETPLACE_PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
+		StoreID:               get("PLAYOS_MARKETPLACE_STORE_ID", "official"),
+		StoreName:             get("PLAYOS_MARKETPLACE_STORE_NAME", "PlayOS Store"),
+		Issuer:                strings.TrimRight(get("PLAYOS_MARKETPLACE_ISSUER", "https://auth.playos.dev/realms/playos"), "/"),
+		JWKSURL:               get("PLAYOS_MARKETPLACE_JWKS_URL", "http://keycloak:8080/realms/playos/protocol/openid-connect/certs"),
+		Clients:               splitCSV(get("PLAYOS_MARKETPLACE_CLIENTS", "playos-web,playos-publisher,playos-cli")),
+		MaxAPIVersion:         1,
+		Architectures:         splitCSV(get("PLAYOS_MARKETPLACE_ARCHITECTURES", "x86_64")),
+		PortalExtraConnectSrc: splitCSV(get("PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC", "")),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")
@@ -137,6 +145,11 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 	}
 	if len(cfg.Architectures) == 0 {
 		return Config{}, errors.New("PLAYOS_MARKETPLACE_ARCHITECTURES must list at least one architecture")
+	}
+	for _, src := range cfg.PortalExtraConnectSrc {
+		if !portalConnectSrcRe.MatchString(src) {
+			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC entry %q", src)
+		}
 	}
 	return cfg, nil
 }

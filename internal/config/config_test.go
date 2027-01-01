@@ -38,6 +38,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	env["PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES"] = "1024"
 	env["PLAYOS_MARKETPLACE_MAX_API_VERSION"] = "2"
 	env["PLAYOS_MARKETPLACE_ARCHITECTURES"] = "x86_64,aarch64"
+	env["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "https://auth.lvh.me:18443, http://localhost:*"
 	cfg, err = LoadFrom(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +46,10 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if cfg.PublicBaseURL != "https://store.playos.dev" || len(cfg.AllowedPublicKeys) != 2 ||
 		cfg.MaxUploadBytes != 1024 || cfg.MaxAPIVersion != 2 || len(cfg.Architectures) != 2 {
 		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+	if len(cfg.PortalExtraConnectSrc) != 2 || cfg.PortalExtraConnectSrc[0] != "https://auth.lvh.me:18443" ||
+		cfg.PortalExtraConnectSrc[1] != "http://localhost:*" {
+		t.Fatalf("unexpected extra connect-src: %v", cfg.PortalExtraConnectSrc)
 	}
 }
 
@@ -66,6 +71,11 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		func(e map[string]string) { e["PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES"] = "0" },
 		func(e map[string]string) { e["PLAYOS_MARKETPLACE_MAX_API_VERSION"] = "0" },
 		func(e map[string]string) { e["PLAYOS_MARKETPLACE_CLIENTS"] = "," },
+		func(e map[string]string) {
+			e["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "https://evil.test;script-src *"
+		},
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "*" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "https://x/path" },
 	}
 	for i, mutate := range cases {
 		env := base()
