@@ -151,6 +151,127 @@ func TestAppMetadataUpdateAndExtendedAppView(t *testing.T) {
 	}
 }
 
+func TestAppMetadataPublisherAndCategories(t *testing.T) {
+	e := newTestEnv(t, nil)
+	pub := e.token("pub-a", "publisher")
+	admin := e.token("admin-1", "admin")
+	e.uploadFixture(pub)
+	publish := func(path string) {
+		t.Helper()
+		resp, data := e.do(http.MethodPost, path, pub, nil, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("publish %s status=%d body=%s", path, resp.StatusCode, data)
+		}
+	}
+	publish("/api/v1/marketplace/packages/" + fixtureApp + "/" + fixtureVersion + "/channels/prod/publish")
+	// Package-level categories from S126 stay supported; the app view unions them.
+	resp, data := e.do(http.MethodPut, "/api/v1/marketplace/packages/"+fixtureApp+"/"+fixtureVersion+"/metadata", pub,
+		strings.NewReader(`{"categories":["demo","game"]}`), "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("package metadata status=%d body=%s", resp.StatusCode, data)
+	}
+
+	metaPath := "/api/v1/marketplace/apps/" + fixtureApp + "/meta"
+	resp, data = e.do(http.MethodPut, metaPath, pub,
+		strings.NewReader(`{"publisher":"PlayOS Team","categories":["sdk-sample","game"]}`), "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put meta status=%d body=%s", resp.StatusCode, data)
+	}
+	meta := decodeBody(t, data)["metadata"].(map[string]any)
+	if meta["publisher"] != "PlayOS Team" {
+		t.Fatalf("publisher override=%v", meta["publisher"])
+	}
+	cats := meta["categories"].([]any)
+	if len(cats) != 3 || cats[0] != "demo" || cats[1] != "game" || cats[2] != "sdk-sample" {
+		t.Fatalf("categories union=%v", cats)
+	}
+
+	// Public meta.json reflects the override and the union, and its ETag changes.
+	metaResp, metaBody := e.do(http.MethodGet, "/api/v1/marketplace/meta.json", "", nil, "")
+	if metaResp.StatusCode != http.StatusOK {
+		t.Fatalf("meta.json status=%d", metaResp.StatusCode)
+	}
+	entry := decodeBody(t, metaBody)["apps"].(map[string]any)[fixtureApp].(map[string]any)
+	if entry["publisher"] != "PlayOS Team" {
+		t.Fatalf("meta.json publisher=%v", entry["publisher"])
+	}
+	mcats := entry["categories"].([]any)
+	if len(mcats) != 3 || mcats[0] != "demo" || mcats[1] != "game" || mcats[2] != "sdk-sample" {
+		t.Fatalf("meta.json categories=%v", mcats)
+	}
+	etag := metaResp.Header.Get("ETag")
+
+	// Public app view carries the same display metadata.
+	resp, data = e.do(http.MethodGet, "/api/v1/marketplace/apps/"+fixtureApp, "", nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("app view status=%d body=%s", resp.StatusCode, data)
+	}
+	viewMeta := decodeBody(t, data)["metadata"].(map[string]any)
+	if viewMeta["publisher"] != "PlayOS Team" {
+		t.Fatalf("app view publisher=%v", viewMeta["publisher"])
+	}
+
+	countAudit := func() int {
+		t.Helper()
+		resp, data := e.do(http.MethodGet, "/api/v1/marketplace/admin/audit?app_id="+fixtureApp, admin, nil, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("audit status=%d body=%s", resp.StatusCode, data)
+		}
+		n := 0
+		for _, raw := range decodeBody(t, data)["events"].([]any) {
+			if raw.(map[string]any)["kind"] == market.AuditAppMetadataUpdate {
+				n++
+			}
+		}
+		return n
+	}
+	if n := countAudit(); n != 1 {
+		t.Fatalf("initial app metadata audits=%d want 1", n)
+	}
+	// Identical payload is a no-op (no audit row, same ETag).
+	resp, _ = e.do(http.MethodPut, metaPath, pub,
+		strings.NewReader(`{"publisher":"PlayOS Team","categories":["sdk-sample","game"]}`), "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("no-op put meta status=%d", resp.StatusCode)
+	}
+	if n := countAudit(); n != 1 {
+		t.Fatalf("no-op app metadata audits=%d want 1", n)
+	}
+	resp, metaBody = e.do(http.MethodGet, "/api/v1/marketplace/meta.json", "", nil, "")
+	if resp.Header.Get("ETag") != etag {
+		t.Fatalf("no-op meta.json ETag changed")
+	}
+
+	// Clearing both falls back to the package publisher_name and package categories.
+	resp, data = e.do(http.MethodPut, metaPath, pub, strings.NewReader(`{"publisher":"","categories":[]}`), "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("clear meta status=%d body=%s", resp.StatusCode, data)
+	}
+	meta = decodeBody(t, data)["metadata"].(map[string]any)
+	if meta["publisher"] != "pub-a-name" {
+		t.Fatalf("fallback publisher=%v", meta["publisher"])
+	}
+	cats = meta["categories"].([]any)
+	if len(cats) != 2 || cats[0] != "demo" || cats[1] != "game" {
+		t.Fatalf("fallback categories=%v", cats)
+	}
+	if n := countAudit(); n != 2 {
+		t.Fatalf("clear app metadata audits=%d want 2", n)
+	}
+	resp, metaBody = e.do(http.MethodGet, "/api/v1/marketplace/meta.json", "", nil, "")
+	if resp.Header.Get("ETag") == etag {
+		t.Fatalf("meta.json ETag did not change after metadata update")
+	}
+	if entry := decodeBody(t, metaBody)["apps"].(map[string]any)[fixtureApp].(map[string]any); entry["publisher"] != "pub-a-name" {
+		t.Fatalf("meta.json fallback publisher=%v", entry["publisher"])
+	}
+	// Admin can set the display name for any app.
+	resp, _ = e.do(http.MethodPut, metaPath, admin, strings.NewReader(`{"publisher":"PlayOS Samples"}`), "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("admin publisher status=%d", resp.StatusCode)
+	}
+}
+
 func TestAppMetadataValidationNegatives(t *testing.T) {
 	e := newTestEnv(t, nil)
 	pub := e.token("pub-a", "publisher")
@@ -184,6 +305,14 @@ func TestAppMetadataValidationNegatives(t *testing.T) {
 		{"http homepage", `{"homepage":"http://playos.dev/"}`, "invalid_metadata", http.StatusBadRequest},
 		{"homepage credentials", `{"homepage":"https://user:pass@playos.dev/"}`, "invalid_metadata", http.StatusBadRequest},
 		{"control char license", `{"license":"MIT\u0001"}`, "invalid_metadata", http.StatusBadRequest},
+		{"long publisher", `{"publisher":"` + strings.Repeat("p", 81) + `"}`, "invalid_metadata", http.StatusBadRequest},
+		{"publisher newline", `{"publisher":"Team\nName"}`, "invalid_metadata", http.StatusBadRequest},
+		{"publisher control char", `{"publisher":"Team\u0001"}`, "invalid_metadata", http.StatusBadRequest},
+		{"bad category slug", `{"categories":["Bad Cat"]}`, "invalid_metadata", http.StatusBadRequest},
+		{"uppercase category", `{"categories":["Game"]}`, "invalid_metadata", http.StatusBadRequest},
+		{"too many categories", `{"categories":["a1","a2","a3","a4","a5","a6","a7","a8","a9"]}`, "invalid_metadata", http.StatusBadRequest},
+		{"duplicate categories", `{"categories":["game","game"]}`, "invalid_metadata", http.StatusBadRequest},
+		{"categories wrong type", `{"categories":"game"}`, "bad_request", http.StatusBadRequest},
 		{"unknown field", `{"unknown":1}`, "bad_request", http.StatusBadRequest},
 		{"invalid json", `{`, "bad_request", http.StatusBadRequest},
 		{"oversized body", `{"long_description":"` + strings.Repeat("x", 33*1024) + `"}`, "bad_request", http.StatusBadRequest},
@@ -327,6 +456,7 @@ func TestMetaJSONEndpoint(t *testing.T) {
 	// App-level metadata row newer than the latest package version updates updated_at.
 	if _, err := e.repo.UpsertAppMetadata(context.Background(), &market.AppMetadata{
 		AppID: "com.example.theme", LongDescription: "theme long description",
+		Publisher: "Theme Studio", Categories: []string{"puzzle", "game"},
 	}, "pub-b", "Publisher B", t4); err != nil {
 		t.Fatal(err)
 	}
@@ -367,13 +497,13 @@ func TestMetaJSONEndpoint(t *testing.T) {
 		t.Fatalf("meta.json multi categories=%v", cats)
 	}
 	theme := apps["com.example.theme"].(map[string]any)
-	if theme["type"] != "theme" || theme["publisher"] != "Publisher B" || theme["updated_at"] != "2026-12-23T10:00:00Z" {
+	if theme["type"] != "theme" || theme["publisher"] != "Theme Studio" || theme["updated_at"] != "2026-12-23T10:00:00Z" {
 		t.Fatalf("meta.json theme=%v", theme)
 	}
 	if _, ok := theme["icon_url"]; ok {
 		t.Fatalf("meta.json theme should omit empty icon_url: %v", theme)
 	}
-	if tcats, ok := theme["categories"].([]any); !ok || len(tcats) != 0 {
+	if tcats, ok := theme["categories"].([]any); !ok || len(tcats) != 2 || tcats[0] != "game" || tcats[1] != "puzzle" {
 		t.Fatalf("meta.json theme categories=%v", theme["categories"])
 	}
 

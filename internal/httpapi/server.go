@@ -1630,11 +1630,40 @@ func appUpdatedAt(latest *market.Package, meta *market.AppMetadata) (time.Time, 
 	return ts, !ts.IsZero()
 }
 
+func appDisplayPublisher(pkgs []market.Package, latest *market.Package, meta *market.AppMetadata) string {
+	if meta != nil {
+		if name := strings.TrimSpace(meta.Publisher); name != "" {
+			return name
+		}
+	}
+	return appPublisher(pkgs, latest)
+}
+
+func appCategories(pkgs []market.Package, meta *market.AppMetadata) []string {
+	merged := unionCategories(pkgs)
+	if meta == nil || len(meta.Categories) == 0 {
+		return merged
+	}
+	seen := make(map[string]bool, len(merged)+len(meta.Categories))
+	out := make([]string, 0, len(merged)+len(meta.Categories))
+	for _, list := range [][]string{merged, meta.Categories} {
+		for _, c := range list {
+			if c == "" || seen[c] {
+				continue
+			}
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (s *Server) appMetadataView(pkgs []market.Package, meta *market.AppMetadata) appMetadataResponse {
 	latest := latestVersion(pkgs)
 	out := appMetadataResponse{
-		Publisher:  appPublisher(pkgs, latest),
-		Categories: unionCategories(pkgs),
+		Publisher:  appDisplayPublisher(pkgs, latest, meta),
+		Categories: appCategories(pkgs, meta),
 	}
 	if ts, ok := appUpdatedAt(latest, meta); ok {
 		out.UpdatedAt = ts.UTC().Format(time.RFC3339)
@@ -1685,8 +1714,8 @@ func (s *Server) handleMetaJSON(w http.ResponseWriter, r *http.Request) {
 		entry := metaAppEntry{
 			Type:       latest.Type,
 			Name:       latest.Name,
-			Publisher:  appPublisher(versions, latest),
-			Categories: unionCategories(versions),
+			Publisher:  appDisplayPublisher(versions, latest, metaByApp[appID]),
+			Categories: appCategories(versions, metaByApp[appID]),
 		}
 		entry.Description = latest.Description
 		entry.IconURL = latest.IconURL
@@ -1771,12 +1800,15 @@ func (s *Server) handleAppMetadataUpdate(w http.ResponseWriter, r *http.Request,
 	if cur != nil {
 		next = *cur
 		next.Screenshots = append([]string{}, cur.Screenshots...)
+		next.Categories = append([]string{}, cur.Categories...)
 	}
 	var body struct {
 		LongDescription *string   `json:"long_description"`
 		Homepage        *string   `json:"homepage"`
 		License         *string   `json:"license"`
 		Screenshots     *[]string `json:"screenshots"`
+		Publisher       *string   `json:"publisher"`
+		Categories      *[]string `json:"categories"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024))
 	dec.DisallowUnknownFields()
@@ -1820,6 +1852,22 @@ func (s *Server) handleAppMetadataUpdate(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		next.Screenshots = shots
+	}
+	if body.Publisher != nil {
+		text, ok := normalizeShortText(*body.Publisher, 80)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid publisher")
+			return
+		}
+		next.Publisher = text
+	}
+	if body.Categories != nil {
+		cats, ok := normalizeCategories(*body.Categories)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_metadata", "invalid categories")
+			return
+		}
+		next.Categories = cats
 	}
 	stored, err := s.repo.UpsertAppMetadata(ctx, &next, id.Subject, id.Name, s.now().UTC())
 	if err != nil {

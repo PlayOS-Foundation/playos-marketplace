@@ -844,10 +844,11 @@ components:
         signed catalog (`url`/`sha256`/`size`/`version`) and never adds/removes apps.
       required: [publisher, categories, updated_at]
       properties:
-        publisher: {type: string}
+        publisher: {type: string, maxLength: 80, description: "Display name: app-level override when set, else the latest published package publisher_name fallback"}
         categories:
           type: array
-          items: {type: string}
+          description: "Sorted dedup union of app-level and published-version categories"
+          items: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,23}$'}
         long_description: {type: string, maxLength: 4000}
         homepage: {type: string, format: uri, maxLength: 200}
         license: {type: string, maxLength: 200, description: "Publisher-chosen license (SPDX identifier or short text); optional, displayed on the public Store app page with a fallback when absent"}
@@ -862,6 +863,12 @@ components:
       description: Partial update; omitted fields keep their stored value.
       properties:
         long_description: {type: string, maxLength: 4000}
+        publisher: {type: string, maxLength: 80, description: 'Display publisher name (trimmed single line, no control characters); empty string clears and falls back to the package publisher_name'}
+        categories:
+          type: array
+          maxItems: 8
+          description: 'App-level category slugs (stored sorted/dedup; unioned with published-version categories in views); empty array clears'
+          items: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,23}$'}
         homepage: {type: string, format: uri, maxLength: 200, description: 'empty string clears'}
         license: {type: string, maxLength: 200, description: 'Publisher-chosen license (SPDX identifier or short text); optional, empty string clears; displayed on the public Store app page'}
         screenshots:

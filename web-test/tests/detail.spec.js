@@ -21,7 +21,8 @@ test("rich detail renders S145 metadata with catalog values taking precedence", 
 
   await expect(page.locator(".detail-long")).toContainText("longer description");
   await expect(page.locator(".detail-chips .chip")).toHaveCount(2);
-  await expect(page.locator(".detail-chips")).toContainText("puzzle");
+  await expect(page.locator(".detail-chips .chip").first()).toHaveText("Puzzle");
+  await expect(page.locator(".detail-chips")).toContainText("Puzzle");
 
   // Catalog says App 00 v2.0.0 is 900 B; the detail metadata fixture claims 999999.
   const badges = page.locator(".detail-badges");
@@ -121,7 +122,7 @@ test("category chips filter with URL state and the Recently updated sort works",
   const sortSelect = page.locator("#sort-select");
   await expect(sortSelect.locator('option[value="updated"]')).toBeEnabled();
 
-  await chips.locator(".chip", { hasText: /^puzzle$/ }).click();
+  await chips.locator(".chip", { hasText: /^Puzzle$/ }).click();
   await expect(page.locator("#catalog-list .app-card")).toHaveCount(2);
   await expect(page.locator("#result-count")).toHaveText("2 of 30 apps");
   expect(page.url()).toMatch(/[?&]category=puzzle/);

@@ -105,14 +105,17 @@ func TestPostgresRepository(t *testing.T) {
 		AppID: "com.example.pg", LongDescription: "long text\nline two",
 		Homepage: "https://playos.dev/", License: "MIT",
 		Screenshots: []string{"https://media.example/a.png", "https://media.example/b.png"},
+		Publisher:   "PG Studio", Categories: []string{"demo", "game"},
 	}
 	stored, err := repo.UpsertAppMetadata(ctx, appMeta, "pub-a", "pub-a-name", now)
 	if err != nil || stored.AppID != appMeta.AppID || stored.LongDescription != appMeta.LongDescription ||
-		len(stored.Screenshots) != 2 || !stored.UpdatedAt.Equal(now) {
+		len(stored.Screenshots) != 2 || !stored.UpdatedAt.Equal(now) ||
+		stored.Publisher != "PG Studio" || len(stored.Categories) != 2 || stored.Categories[0] != "demo" {
 		t.Fatalf("upsert app metadata: %+v err=%v", stored, err)
 	}
 	gotMeta, err := repo.GetAppMetadata(ctx, appMeta.AppID)
-	if err != nil || gotMeta.Homepage != appMeta.Homepage || gotMeta.License != "MIT" || len(gotMeta.Screenshots) != 2 {
+	if err != nil || gotMeta.Homepage != appMeta.Homepage || gotMeta.License != "MIT" || len(gotMeta.Screenshots) != 2 ||
+		gotMeta.Publisher != "PG Studio" || len(gotMeta.Categories) != 2 || gotMeta.Categories[1] != "game" {
 		t.Fatalf("get app metadata: %+v err=%v", gotMeta, err)
 	}
 	metaList, err := repo.ListAppMetadata(ctx)
@@ -154,6 +157,20 @@ func TestPostgresRepository(t *testing.T) {
 	}
 	if n := countAppAudit(); n != 2 {
 		t.Fatalf("changed app metadata audit count=%d want 2", n)
+	}
+	// Sprint 158: display publisher and app-level categories round-trip and diff-audit.
+	appMeta.Publisher = "PG Studio Renamed"
+	appMeta.Categories = []string{"sdk-sample"}
+	renamed, err := repo.UpsertAppMetadata(ctx, appMeta, "pub-a", "pub-a-name", now.Add(3*time.Hour))
+	if err != nil || renamed.Publisher != "PG Studio Renamed" || len(renamed.Categories) != 1 || renamed.Categories[0] != "sdk-sample" {
+		t.Fatalf("update app metadata display fields: %+v err=%v", renamed, err)
+	}
+	if n := countAppAudit(); n != 3 {
+		t.Fatalf("display-field app metadata audit count=%d want 3", n)
+	}
+	reloaded, err := repo.GetAppMetadata(ctx, appMeta.AppID)
+	if err != nil || reloaded.Publisher != "PG Studio Renamed" || len(reloaded.Categories) != 1 || reloaded.Categories[0] != "sdk-sample" {
+		t.Fatalf("reload app metadata display fields: %+v err=%v", reloaded, err)
 	}
 	// Audit filters/pagination (Sprint 147): kind, actor_sub, limit/offset.
 	auditFiltered, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, Kind: AuditAppMetadataUpdate, Limit: 1})

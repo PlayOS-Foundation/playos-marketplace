@@ -106,7 +106,7 @@ front page.
   catalog (`?publisher=`, URL state + history/scroll restore), clears on "Clear filters" and
   hides the shelves while active; unknown values in the URL fall back to all publishers. The
   detail page "By <publisher>" line links into `/?publisher=<publisher>`.
-- Asset versions: `portal.css?v=10`, `portal.js?v=10`, `i18n.js?v=1`, `config.js?v=3`, `tokens.css?v=1` —
+- Asset versions: `portal.css?v=10`, `portal.js?v=11`, `i18n.js?v=1`, `config.js?v=3`, `tokens.css?v=1` —
   bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`, and
   bump `VERSION` in `web/sw.js` (its precache list names the versioned assets).
 - **Sprint 149:** store presentation fields from `GET /api/v1/marketplace/store`
@@ -131,11 +131,18 @@ front page.
   switcher and exposes `window.PlayOSI18n`; `portal.js` boots after
   `PlayOSI18n.ready` and always calls `t("key", null, "English fallback")`.
   `web/embed.go` embeds `i18n`; `web/tools/i18n-check.py` enforces parity and key
-  usage in `marketplace-verify.yml`; the service worker (`playos-store-v10`)
+  usage in `marketplace-verify.yml`; the service worker (`playos-store-v11`)
   precaches `/i18n/en.json`, `/i18n/de.json` and `i18n.js` and serves `/i18n/*`
   cache-first for offline use. `notfound.html` (CSP `script-src 'none'`) stays
   English. Lighthouse script budget raised to 98,304 B for the loader/locale
   strings (total scripts ~88 KB, performance 100).
+
+- **Sprint 158 (app display metadata):** catalog and detail category chips render
+  `categoryLabel(slug)` — human labels from `category.<slug>` i18n keys (en/de) with
+  the canonical English table fallback and prettified unknown slugs — while
+  `data-category`/`?category=` stay slugs; the Publisher filter and detail link use
+  the `meta.json` publisher display name (app-level override or package fallback).
+  See `AGENTS.md` and `playos-spec/src/marketplace.md` §12 for the API contract.
 
 ## Browser tests (Sprint 144, extended by Sprint 146)
 

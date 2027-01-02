@@ -116,6 +116,28 @@ check("category filter and updated sort use the meta index", function () {
   assert.deepStrictEqual(noMeta.map(function (i) { return i.app_id; }), []);
 });
 
+check("categoryLabel renders canonical labels and prettifies unknown slugs", function () {
+  var labels = {
+    game: "Game", demo: "Demo", "sdk-sample": "SDK Sample", sample: "Sample",
+    tool: "Tool", theme: "Theme", audio: "Audio", graphics: "Graphics",
+    "asset-pack": "Asset Pack", action: "Action", adventure: "Adventure",
+    arcade: "Arcade", puzzle: "Puzzle", racing: "Racing", rpg: "RPG",
+    shooter: "Shooter", simulation: "Simulation", sports: "Sports", strategy: "Strategy",
+  };
+  Object.keys(labels).forEach(function (slug) {
+    assert.strictEqual(portal.categoryLabel(slug), labels[slug]);
+  });
+  assert.strictEqual(portal.CANONICAL_CATEGORIES.length, 19);
+  portal.CANONICAL_CATEGORIES.forEach(function (entry) {
+    assert.strictEqual(entry.label, labels[entry.slug]);
+    assert.ok(entry.group === "kind" || entry.group === "genre");
+  });
+  assert.strictEqual(portal.categoryLabel("my-cat"), "My cat");
+  assert.strictEqual(portal.categoryLabel("  puzzle  "), "Puzzle");
+  assert.strictEqual(portal.categoryLabel(""), "");
+  assert.strictEqual(portal.categoryLabel(null), "");
+});
+
 check("parseMetaDoc and parseAppDetail validate metadata shapes", function () {
   assert.strictEqual(portal.parseMetaDoc(null), null);
   assert.strictEqual(portal.parseMetaDoc({ apps: "nope" }), null);

@@ -76,16 +76,26 @@ The historical `.play` extension is superseded by **`.gpk`**.
   successful `.gpk` GETs, owner/admin `…/packages/{app}/{ver}/stats` and owner/admin-only
   `downloads` in package DTOs (public detail unchanged); portal `featured.json`/`New` shelves,
   store theming, service worker `web/sw.js` (embedded + `GET /sw.js` headers; Caddy route in
-  `playos-cloud`); portal asset pins `portal.css?v=10`/`portal.js?v=10`/`i18n.js?v=1`; `web-test` runs
+  `playos-cloud`); portal asset pins `portal.css?v=10`/`portal.js?v=11`/`i18n.js?v=1`; `web-test` runs
   `serve.py` with `serviceWorkers: "block"` by default plus `storefront.spec.js` and
   `offline.spec.js`.
 - **Localization (Sprint 150):** `web/i18n/{en,de}.json` + `web/assets/i18n.js`
   (SPDX, `PlayOSI18n` loader, `?lang=`/`localStorage`, `data-i18n`/`data-i18n-attr`,
   footer switcher); `web/embed.go` embeds `i18n`; `web/tools/i18n-check.py` parity
   + usage checker wired into CI; `portal.js` boot waits on `PlayOSI18n.ready` and
-  wraps JS UI strings in `t("key", null, "fallback")`; SW `playos-store-v10`
+  wraps JS UI strings in `t("key", null, "fallback")`; SW `playos-store-v11`
   precaches and cache-first serves `/i18n/*`; `notfound.html` stays English
   (`script-src 'none'`); LHCI script budget 98,304 B.
+- **Store app display metadata (Sprint 158):** migration `0007_app_metadata_display.sql`
+  adds `app_metadata.publisher` (display name override, ≤80 chars) and
+  `app_metadata.categories` (≤8 slugs); `PUT /apps/{id}/meta` accepts both (empty
+  clears; audited as `app_metadata_update`), `meta.json`/`apps/{id}` return the
+  override or package `publisher_name` fallback and the sorted union of app-level +
+  published-version categories; OpenAPI updated; portal `CANONICAL_CATEGORIES` +
+  `categoryLabel(slug)` (labels from `category.<slug>` i18n keys with English table
+  fallback; unknown slugs prettified; `?category=` stays slug) applied to catalog
+  and detail chips; `portal.js?v=11`, SW `playos-store-v11`, `web/i18n` 113 keys;
+  tests `TestAppMetadataPublisherAndCategories`, logic 19 groups, `publisher.spec.js`.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
   builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
   uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`

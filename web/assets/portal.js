@@ -23,6 +23,47 @@
   var ALLOWED_STORE_HOSTS = ["store.playos.dev"];
   var SAFE_IMAGE_HOSTS = ["store.playos.dev"];
   var CATEGORY_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
+
+  // Sprint 158: canonical PlayOS category vocabulary (slug -> label, kind/genre),
+  // mirrored in playos-foundation/site/assets/publisher.js. Labels resolve through
+  // the S150 locale files (category.<slug>) with the English table as fallback.
+  var CANONICAL_CATEGORIES = [
+    { slug: "game", label: "Game", group: "kind" },
+    { slug: "demo", label: "Demo", group: "kind" },
+    { slug: "sdk-sample", label: "SDK Sample", group: "kind" },
+    { slug: "sample", label: "Sample", group: "kind" },
+    { slug: "tool", label: "Tool", group: "kind" },
+    { slug: "theme", label: "Theme", group: "kind" },
+    { slug: "audio", label: "Audio", group: "kind" },
+    { slug: "graphics", label: "Graphics", group: "kind" },
+    { slug: "asset-pack", label: "Asset Pack", group: "kind" },
+    { slug: "action", label: "Action", group: "genre" },
+    { slug: "adventure", label: "Adventure", group: "genre" },
+    { slug: "arcade", label: "Arcade", group: "genre" },
+    { slug: "puzzle", label: "Puzzle", group: "genre" },
+    { slug: "racing", label: "Racing", group: "genre" },
+    { slug: "rpg", label: "RPG", group: "genre" },
+    { slug: "shooter", label: "Shooter", group: "genre" },
+    { slug: "simulation", label: "Simulation", group: "genre" },
+    { slug: "sports", label: "Sports", group: "genre" },
+    { slug: "strategy", label: "Strategy", group: "genre" }
+  ];
+  var CATEGORY_LABEL_MAP = (function () {
+    var map = Object.create(null);
+    for (var i = 0; i < CANONICAL_CATEGORIES.length; i++) {
+      map[CANONICAL_CATEGORIES[i].slug] = CANONICAL_CATEGORIES[i].label;
+    }
+    return map;
+  })();
+
+  function categoryLabel(slug) {
+    var value = typeof slug === "string" ? slug.trim() : "";
+    if (!value) return "";
+    var canonical = CATEGORY_LABEL_MAP[value];
+    if (canonical) return t("category." + value, null, canonical);
+    var pretty = value.replace(/-/g, " ");
+    return t("category." + value, null, pretty.charAt(0).toUpperCase() + pretty.slice(1));
+  }
   var PAGE_SIZE = 24;
   var SORTS = ["name", "size", "updated"];
   var CACHE_PREFIX = "playos.catalog.v1:";
@@ -1081,8 +1122,8 @@
           chipsHost.hidden = true;
         } else {
           chipsHost.hidden = false;
-          addChip("All categories", "");
-          for (var i = 0; i < cats.length; i++) addChip(cats[i], cats[i]);
+          addChip(t("js.portal.all-categories", null, "All categories"), "");
+          for (var i = 0; i < cats.length; i++) addChip(categoryLabel(cats[i]), cats[i]);
         }
       }
       var buttons = chipsHost.querySelectorAll(".chip");
@@ -1895,7 +1936,7 @@
     if (metadata && Array.isArray(metadata.categories) && metadata.categories.length) {
       var chipRow = el("div", "detail-chips");
       for (var c = 0; c < metadata.categories.length; c++) {
-        var chipLink = el("a", "chip chip-static", metadata.categories[c]);
+        var chipLink = el("a", "chip chip-static", categoryLabel(metadata.categories[c]));
         chipLink.href = catalogHref({ category: metadata.categories[c] });
         chipRow.appendChild(chipLink);
       }
@@ -2156,7 +2197,9 @@
     storeAccent: storeAccent,
     storeDescription: storeDescription,
     storeHomepage: storeHomepage,
-    storeLogoUrl: storeLogoUrl
+    storeLogoUrl: storeLogoUrl,
+    CANONICAL_CATEGORIES: CANONICAL_CATEGORIES,
+    categoryLabel: categoryLabel
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exportsApi;

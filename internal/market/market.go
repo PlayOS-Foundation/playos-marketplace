@@ -127,6 +127,8 @@ type AppMetadata struct {
 	Homepage        string
 	License         string
 	Screenshots     []string
+	Publisher       string
+	Categories      []string
 	UpdatedAt       time.Time
 }
 
@@ -585,12 +587,13 @@ func (r *PostgresRepository) ListAudit(ctx context.Context, q AuditQuery) ([]Aud
 	return out, rows.Err()
 }
 
-const appMetadataColumns = `app_id, long_description, homepage, license, screenshots, updated_at`
+const appMetadataColumns = `app_id, long_description, homepage, license, screenshots, publisher, categories, updated_at`
 
 func scanAppMetadata(sc scanner) (*AppMetadata, error) {
 	var m AppMetadata
 	var shots []byte
-	if err := sc.Scan(&m.AppID, &m.LongDescription, &m.Homepage, &m.License, &shots, &m.UpdatedAt); err != nil {
+	var cats pq.StringArray
+	if err := sc.Scan(&m.AppID, &m.LongDescription, &m.Homepage, &m.License, &shots, &m.Publisher, &cats, &m.UpdatedAt); err != nil {
 		return nil, err
 	}
 	m.Screenshots = []string{}
@@ -598,6 +601,10 @@ func scanAppMetadata(sc scanner) (*AppMetadata, error) {
 		if err := json.Unmarshal(shots, &m.Screenshots); err != nil {
 			return nil, err
 		}
+	}
+	m.Categories = append([]string{}, cats...)
+	if m.Categories == nil {
+		m.Categories = []string{}
 	}
 	return &m, nil
 }
@@ -637,6 +644,10 @@ func (r *PostgresRepository) UpsertAppMetadata(ctx context.Context, m *AppMetada
 	if shots == nil {
 		shots = []string{}
 	}
+	cats := append([]string{}, m.Categories...)
+	if cats == nil {
+		cats = []string{}
+	}
 	raw, err := json.Marshal(shots)
 	if err != nil {
 		return nil, err
@@ -646,29 +657,35 @@ func (r *PostgresRepository) UpsertAppMetadata(ctx context.Context, m *AppMetada
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var curLong, curHome, curLic string
+	var curLong, curHome, curLic, curPublisher string
 	var curShotsRaw []byte
+	var curCats pq.StringArray
 	changed := true
-	err = tx.QueryRowContext(ctx, `SELECT long_description, homepage, license, screenshots FROM app_metadata WHERE app_id=$1 FOR UPDATE`, m.AppID).Scan(&curLong, &curHome, &curLic, &curShotsRaw)
+	err = tx.QueryRowContext(ctx, `SELECT long_description, homepage, license, screenshots, publisher, categories FROM app_metadata WHERE app_id=$1 FOR UPDATE`, m.AppID).Scan(&curLong, &curHome, &curLic, &curShotsRaw, &curPublisher, &curCats)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err == nil {
 		var curShots []string
 		_ = json.Unmarshal(curShotsRaw, &curShots)
-		changed = curLong != m.LongDescription || curHome != m.Homepage || curLic != m.License || stringsJoin(curShots) != stringsJoin(shots)
+		changed = curLong != m.LongDescription || curHome != m.Homepage ||
+			curLic != m.License || curPublisher != m.Publisher ||
+			stringsJoin(curShots) != stringsJoin(shots) ||
+			stringsJoin([]string(curCats)) != stringsJoin(cats)
 	}
 	row := tx.QueryRowContext(ctx, `INSERT INTO app_metadata
-		(app_id, long_description, homepage, license, screenshots, updated_at)
-		VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+		(app_id, long_description, homepage, license, screenshots, publisher, categories, updated_at)
+		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)
 		ON CONFLICT (app_id) DO UPDATE SET
 			long_description = EXCLUDED.long_description,
 			homepage = EXCLUDED.homepage,
 			license = EXCLUDED.license,
 			screenshots = EXCLUDED.screenshots,
+			publisher = EXCLUDED.publisher,
+			categories = EXCLUDED.categories,
 			updated_at = EXCLUDED.updated_at
 		RETURNING `+appMetadataColumns,
-		m.AppID, m.LongDescription, m.Homepage, m.License, string(raw), now)
+		m.AppID, m.LongDescription, m.Homepage, m.License, string(raw), m.Publisher, pq.StringArray(cats), now)
 	out, err := scanAppMetadata(row)
 	if err != nil {
 		return nil, err
@@ -1146,6 +1163,10 @@ func cloneAppMetadata(src *AppMetadata) *AppMetadata {
 	if c.Screenshots == nil {
 		c.Screenshots = []string{}
 	}
+	c.Categories = append([]string{}, src.Categories...)
+	if c.Categories == nil {
+		c.Categories = []string{}
+	}
 	return &c
 }
 
@@ -1181,14 +1202,21 @@ func (m *MemoryRepository) UpsertAppMetadata(_ context.Context, meta *AppMetadat
 	if shots == nil {
 		shots = []string{}
 	}
+	cats := append([]string{}, meta.Categories...)
+	if cats == nil {
+		cats = []string{}
+	}
 	changed := true
 	if cur, ok := m.metadata[meta.AppID]; ok {
 		changed = cur.LongDescription != meta.LongDescription || cur.Homepage != meta.Homepage ||
-			cur.License != meta.License || stringsJoin(cur.Screenshots) != stringsJoin(shots)
+			cur.License != meta.License || cur.Publisher != meta.Publisher ||
+			stringsJoin(cur.Screenshots) != stringsJoin(shots) ||
+			stringsJoin(cur.Categories) != stringsJoin(cats)
 	}
 	stored := &AppMetadata{
 		AppID: meta.AppID, LongDescription: meta.LongDescription, Homepage: meta.Homepage,
-		License: meta.License, Screenshots: shots, UpdatedAt: now,
+		License: meta.License, Screenshots: shots, Publisher: meta.Publisher,
+		Categories: cats, UpdatedAt: now,
 	}
 	m.metadata[meta.AppID] = stored
 	if changed {
