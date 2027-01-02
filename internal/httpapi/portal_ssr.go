@@ -327,6 +327,8 @@ var (
 	ogFaint   = color.RGBA{0x82, 0x96, 0xb1, 0xff}
 )
 
+const maxIconBytes = 2 * 1024 * 1024
+
 func (s *Server) loadAppIcon(p *market.Package) image.Image {
 	if p == nil || p.IconPath == "" || s.store == nil {
 		return nil
@@ -336,7 +338,6 @@ func (s *Server) loadAppIcon(p *market.Package) image.Image {
 		return nil
 	}
 	defer f.Close()
-	const maxIconBytes = 2 * 1024 * 1024
 	if st.Size() <= 0 || st.Size() > maxIconBytes {
 		return nil
 	}

@@ -2418,10 +2418,25 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, appID, v
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", contentType)
-	if filename == expectedGpk {
-		w.Header().Set("ETag", `"`+pkg.SHA256+`"`)
+	if filename == "icon.png" {
+		// Icons are small and a re-published package can change the bytes at the
+		// same /packages/<app>/<version>/icon.png URL: send a content ETag with
+		// no-cache so browsers revalidate (304) instead of heuristically caching
+		// an old icon.
+		data, rerr := io.ReadAll(io.LimitReader(f, maxIconBytes+1))
+		if rerr != nil || len(data) == 0 || len(data) > maxIconBytes {
+			writeError(w, http.StatusNotFound, "not_found", "file not found")
+			return
+		}
+		sum := sha256.Sum256(data)
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(w, r, filename, info.ModTime(), bytes.NewReader(data))
+		return
 	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("ETag", `"`+pkg.SHA256+`"`)
 	rec := &statusWriter{ResponseWriter: w}
 	http.ServeContent(rec, r, filename, info.ModTime(), f)
 	// Sprint 149: aggregate download counter for successful full .gpk GETs only

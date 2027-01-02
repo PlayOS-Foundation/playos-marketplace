@@ -186,7 +186,8 @@
         description: typeof raw.description === "string" ? raw.description : "",
         publisher: typeof raw.publisher === "string" ? raw.publisher : "",
         categories: cats,
-        updated_at: typeof raw.updated_at === "string" ? raw.updated_at : ""
+        updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+        icon_url: safeStoreUrl(raw.icon_url, true) || ""
       };
     }
     return out;
@@ -1924,7 +1925,11 @@
       (metaIndex && metaIndex[item.app_id] && metaIndex[item.app_id].publisher) || "";
 
     var card = el("div", "detail-card");
-    card.appendChild(iconNode(item.name, item.iconUrl, "detail-icon"));
+    // The fresh meta.json icon_url (latest published version) wins over a stale
+    // catalog item handed over from the listing, so a re-published icon shows.
+    var metaEntry = metaIndex ? metaIndex[item.app_id] : null;
+    var detailIconUrl = (metaEntry && metaEntry.icon_url) ? metaEntry.icon_url : item.iconUrl;
+    card.appendChild(iconNode(item.name, detailIconUrl, "detail-icon"));
     var body = el("div", "");
 
     var head = el("div", "detail-head");

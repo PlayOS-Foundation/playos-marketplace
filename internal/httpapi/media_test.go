@@ -256,3 +256,40 @@ func TestPreLaunchGatesMediaData(t *testing.T) {
 		t.Fatalf("prelaunch media kind=%d want data", got)
 	}
 }
+
+// The package icon is small and its bytes can change at the same
+// /packages/<app>/<version>/icon.png URL after a re-publish: the response
+// carries a content ETag with Cache-Control: no-cache and answers 304.
+func TestPackageIconRevalidates(t *testing.T) {
+	e := newTestEnv(t, nil)
+	pub := e.token("pub-a", "publisher")
+	up := e.uploadFixture(pub)
+	if resp, data := e.do(http.MethodPost, "/api/v1/marketplace/packages/"+fixtureApp+"/"+fixtureVersion+"/channels/prod/publish", pub, nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("publish status=%d body=%s", resp.StatusCode, data)
+	}
+	_ = up
+	resp, data := e.do(http.MethodGet, "/packages/"+fixtureApp+"/"+fixtureVersion+"/icon.png", "", nil, "")
+	if resp.StatusCode != http.StatusOK || len(data) == 0 {
+		t.Fatalf("icon GET status=%d len=%d", resp.StatusCode, len(data))
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("icon content-type=%q", ct)
+	}
+	etag := resp.Header.Get("ETag")
+	if len(etag) != 66 || etag[0] != '"' || etag[len(etag)-1] != '"' {
+		t.Fatalf("icon etag=%q", etag)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("icon cache-control=%q", cc)
+	}
+	req, _ := http.NewRequest(http.MethodGet, e.ts.URL+"/packages/"+fixtureApp+"/"+fixtureVersion+"/icon.png", nil)
+	req.Header.Set("If-None-Match", etag)
+	nr, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nr.Body.Close()
+	if nr.StatusCode != http.StatusNotModified {
+		t.Fatalf("icon conditional GET status=%d", nr.StatusCode)
+	}
+}
