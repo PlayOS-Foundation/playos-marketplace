@@ -50,6 +50,13 @@ type Config struct {
 	// PortalExtraConnectSrc lists additional connect-src sources injected into the
 	// portal Content-Security-Policy meta tag (local/LAN stacks only; empty in production).
 	PortalExtraConnectSrc []string
+	// PreLaunch closes the public storefront until launch (Sprint 176): portal
+	// pages and public catalog/download endpoints require an authorized signed-in
+	// session (verified via AuthSessionURL against the PlayOSUniverse BFF); the
+	// device store worker and the site snapshot generator stay allowlisted by
+	// User-Agent.
+	PreLaunch      bool
+	AuthSessionURL string
 }
 
 // Load reads configuration from the process environment.
@@ -80,6 +87,8 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		MaxAPIVersion:         1,
 		Architectures:         splitCSV(get("PLAYOS_MARKETPLACE_ARCHITECTURES", "x86_64")),
 		PortalExtraConnectSrc: splitCSV(get("PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC", "")),
+		PreLaunch:             parseBool(getenv("PLAYOS_MARKETPLACE_PRELAUNCH")),
+		AuthSessionURL:        strings.TrimRight(get("PLAYOS_MARKETPLACE_AUTH_SESSION_URL", ""), "/"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")
@@ -164,7 +173,23 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC entry %q", src)
 		}
 	}
+	if cfg.AuthSessionURL != "" {
+		if err := validateURL(cfg.AuthSessionURL, "PLAYOS_MARKETPLACE_AUTH_SESSION_URL"); err != nil {
+			return Config{}, err
+		}
+	}
+	if cfg.PreLaunch && cfg.AuthSessionURL == "" {
+		return Config{}, errors.New("PLAYOS_MARKETPLACE_AUTH_SESSION_URL is required when PLAYOS_MARKETPLACE_PRELAUNCH is enabled")
+	}
 	return cfg, nil
+}
+
+func parseBool(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 var (

@@ -76,7 +76,7 @@ The historical `.play` extension is superseded by **`.gpk`**.
   successful `.gpk` GETs, owner/admin `…/packages/{app}/{ver}/stats` and owner/admin-only
   `downloads` in package DTOs (public detail unchanged); portal `featured.json`/`New` shelves,
   store theming, service worker `web/sw.js` (embedded + `GET /sw.js` headers; Caddy route in
-  `playos-cloud`); portal asset pins `portal.css?v=10`/`portal.js?v=12`/`i18n.js?v=1`; `web-test` runs
+  `playos-cloud`); portal asset pins `portal.css?v=10`/`portal.js?v=12`/`i18n.js?v=1`; the Sprint 176 pre-launch store gate lives in `internal/httpapi/prelaunch.go` (`PLAYOS_MARKETPLACE_PRELAUNCH` + `PLAYOS_MARKETPLACE_AUTH_SESSION_URL`, device worker/site-data User-Agent allowlist); `web-test` runs
   `serve.py` with `serviceWorkers: "block"` by default plus `storefront.spec.js` and
   `offline.spec.js`.
 - **Localization (Sprint 150):** `web/i18n/{en,de}.json` + `web/assets/i18n.js`

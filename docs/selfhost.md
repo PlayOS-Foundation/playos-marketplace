@@ -49,6 +49,8 @@ runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`
 | `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` | `1073741824` | Max `.gpk` upload (1 GiB) |
 | `PLAYOS_MARKETPLACE_MAX_API_VERSION` | `1` | Max package/manifest `api_version` |
 | `PLAYOS_MARKETPLACE_ARCHITECTURES` | `x86_64` | Allowed package architectures |
+| `PLAYOS_MARKETPLACE_PRELAUNCH` | `0` | `1` closes the public storefront until launch: portal pages, SSR/OG and public JSON/download endpoints require a signed-in non-earlybird PlayOSUniverse session (verified via `PLAYOS_MARKETPLACE_AUTH_SESSION_URL`); anonymous/earlybird visitors see a coming-soon page, `robots.txt` disallows all. Device store workers (`User-Agent: playos-store-worker/*`) and the site snapshot generator (`playos-site-data/*`) stay allowlisted for data endpoints |
+| `PLAYOS_MARKETPLACE_AUTH_SESSION_URL` | — | Internal BFF session endpoint used by the pre-launch gate (e.g. `http://web:8080/auth/session`); required when `PLAYOS_MARKETPLACE_PRELAUNCH=1` |
 | `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` | `3` | Retained delta base versions per target package (oldest pruned) |
 
 Migrations are embedded and run automatically at startup (`marketplaced -migrate`

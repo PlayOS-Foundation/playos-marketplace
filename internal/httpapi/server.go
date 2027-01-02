@@ -58,6 +58,8 @@ type Server struct {
 
 	ogMu    sync.Mutex
 	ogCache map[string]ogCacheEntry
+
+	preLaunch *preLaunchGate
 }
 
 type catalogCache struct {
@@ -70,8 +72,12 @@ func NewServer(cfg config.Config, repo market.Repository, store *storage.FS, aut
 	if repo == nil || store == nil || authenticator == nil {
 		return nil, errors.New("repository, storage and authenticator are required")
 	}
-	return &Server{cfg: cfg, repo: repo, store: store, auth: authenticator,
-		catalogs: make(map[string]*catalogCache), ogCache: make(map[string]ogCacheEntry), now: time.Now}, nil
+	srv := &Server{cfg: cfg, repo: repo, store: store, auth: authenticator,
+		catalogs: make(map[string]*catalogCache), ogCache: make(map[string]ogCacheEntry), now: time.Now}
+	if cfg.PreLaunch {
+		srv.preLaunch = newPreLaunchGate(cfg.AuthSessionURL)
+	}
+	return srv, nil
 }
 
 // SetNow overrides the clock (tests).
@@ -125,6 +131,9 @@ func (s *Server) requireMethod(w http.ResponseWriter, r *http.Request, methods .
 
 // ServeHTTP routes the marketplace endpoints.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.preLaunch != nil && s.preLaunch.block(w, r) {
+		return
+	}
 	path := r.URL.Path
 	switch {
 	case path == "/healthz":

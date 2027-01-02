@@ -108,3 +108,34 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadPreLaunch(t *testing.T) {
+	base := func() map[string]string {
+		return map[string]string{
+			"DATABASE_URL":                 "postgres://u:p@db/db",
+			"PLAYOS_MARKETPLACE_STORE_KEY": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+		}
+	}
+	env := base()
+	env["PLAYOS_MARKETPLACE_PRELAUNCH"] = "1"
+	if _, err := LoadFrom(func(k string) string { return env[k] }); err == nil {
+		t.Fatal("prelaunch without auth session url accepted")
+	}
+	env["PLAYOS_MARKETPLACE_AUTH_SESSION_URL"] = "ftp://bad/session"
+	if _, err := LoadFrom(func(k string) string { return env[k] }); err == nil {
+		t.Fatal("prelaunch with invalid auth session url accepted")
+	}
+	env["PLAYOS_MARKETPLACE_AUTH_SESSION_URL"] = "http://web:8080/auth/session/"
+	cfg, err := LoadFrom(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PreLaunch || cfg.AuthSessionURL != "http://web:8080/auth/session" {
+		t.Fatalf("prelaunch cfg = %+v", cfg)
+	}
+	env = base()
+	cfg, err = LoadFrom(func(k string) string { return env[k] })
+	if err != nil || cfg.PreLaunch || cfg.AuthSessionURL != "" {
+		t.Fatalf("prelaunch default = %+v %v", cfg, err)
+	}
+}
