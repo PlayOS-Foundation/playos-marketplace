@@ -106,7 +106,7 @@ front page.
   catalog (`?publisher=`, URL state + history/scroll restore), clears on "Clear filters" and
   hides the shelves while active; unknown values in the URL fall back to all publishers. The
   detail page "By <publisher>" line links into `/?publisher=<publisher>`.
-- Asset versions: `portal.css?v=9`, `portal.js?v=9`, `config.js?v=3`, `tokens.css?v=1` —
+- Asset versions: `portal.css?v=10`, `portal.js?v=10`, `i18n.js?v=1`, `config.js?v=3`, `tokens.css?v=1` —
   bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`, and
   bump `VERSION` in `web/sw.js` (its precache list names the versioned assets).
 - **Sprint 149:** store presentation fields from `GET /api/v1/marketplace/store`
@@ -122,6 +122,20 @@ front page.
   mutations/previews/redirects; versioned caches purged on activate; registered from
   `portal.js` after `window.load` on secure origins only). The portal does not display
   download counts; the publisher console does.
+
+- **Sprint 150 (localization):** `web/i18n/{en,de}.json` hold all portal strings
+  (`de` flagged community draft with per-key fallback); `web/assets/i18n.js?v=1`
+  (loaded `config.js` → `i18n.js` → `portal.js`, all `defer`) selects the locale
+  (`?lang=`, `localStorage` `playos.lang`, browser language), applies
+  `data-i18n`/`data-i18n-attr`, sets `<html lang>`, injects the footer language
+  switcher and exposes `window.PlayOSI18n`; `portal.js` boots after
+  `PlayOSI18n.ready` and always calls `t("key", null, "English fallback")`.
+  `web/embed.go` embeds `i18n`; `web/tools/i18n-check.py` enforces parity and key
+  usage in `marketplace-verify.yml`; the service worker (`playos-store-v10`)
+  precaches `/i18n/en.json`, `/i18n/de.json` and `i18n.js` and serves `/i18n/*`
+  cache-first for offline use. `notfound.html` (CSP `script-src 'none'`) stays
+  English. Lighthouse script budget raised to 98,304 B for the loader/locale
+  strings (total scripts ~88 KB, performance 100).
 
 ## Browser tests (Sprint 144, extended by Sprint 146)
 

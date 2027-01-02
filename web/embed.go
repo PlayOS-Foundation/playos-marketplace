@@ -8,7 +8,7 @@ import (
 	"io/fs"
 )
 
-//go:embed index.html app.html notfound.html sw.js assets
+//go:embed index.html app.html notfound.html sw.js assets i18n
 var assets embed.FS
 
 // FS returns the embedded portal files.

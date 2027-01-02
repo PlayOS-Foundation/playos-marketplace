@@ -13,6 +13,12 @@
 (function () {
   "use strict";
 
+  function t(key, vars, fallback) {
+    var api = typeof window !== "undefined" ? window.PlayOSI18n : null;
+    if (api && typeof api.t === "function") return api.t(key, vars, fallback);
+    return fallback !== undefined && fallback !== null ? fallback : key;
+  }
+
   var APP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
   var ALLOWED_STORE_HOSTS = ["store.playos.dev"];
   var SAFE_IMAGE_HOSTS = ["store.playos.dev"];
@@ -858,12 +864,12 @@
       menu.setAttribute("role", "menu");
       menu.hidden = true;
       if (isPublisherRole(roles)) {
-        var publisher = el("a", "", "Publisher console");
+        var publisher = el("a", "", t("page.developers.publisher-console", null, "Publisher console"));
         publisher.href = authOrigin() + "/publisher";
         publisher.setAttribute("role", "menuitem");
         menu.appendChild(publisher);
       }
-      var logout = el("a", "", "Log out");
+      var logout = el("a", "", t("js.portal.log-out", null, "Log out"));
       logout.href = authOrigin() + "/auth/logout";
       logout.setAttribute("role", "menuitem");
       menu.appendChild(logout);
@@ -899,12 +905,12 @@
     }
     var signin = document.createElement("a");
     signin.href = signinUrl();
-    signin.textContent = "Sign in";
+    signin.textContent = t("page.index.sign-in", null, "Sign in");
     area.appendChild(signin);
     var signup = document.createElement("a");
     signup.className = "nav-cta";
     signup.href = signupUrl();
-    signup.textContent = "Sign up";
+    signup.textContent = t("page.index.sign-up", null, "Sign up");
     area.appendChild(signup);
   }
 
@@ -1096,7 +1102,7 @@
         publisherFilter.textContent = "";
         var all = document.createElement("option");
         all.value = "";
-        all.textContent = "All publishers";
+        all.textContent = t("js.portal.all-publishers", null, "All publishers");
         publisherFilter.appendChild(all);
         for (var i = 0; i < publishers.length; i++) {
           var opt = document.createElement("option");
@@ -1253,7 +1259,7 @@
       link.appendChild(head);
       if (item.description) link.appendChild(el("p", "app-desc", item.description));
       var foot = el("div", "app-card-foot");
-      foot.appendChild(el("span", "", "View details"));
+      foot.appendChild(el("span", "", t("js.portal.view-details", null, "View details")));
       foot.appendChild(el("span", "arrow", "→"));
       link.appendChild(foot);
       return link;
@@ -1310,7 +1316,7 @@
         sec.id = id;
         var head = el("div", "shelf-head");
         head.appendChild(el("h2", "shelf-title", title));
-        var browse = el("a", "shelf-browse", "Browse all");
+        var browse = el("a", "shelf-browse", t("js.portal.browse-all", null, "Browse all"));
         browse.href = "#catalog-list";
         head.appendChild(browse);
         sec.appendChild(head);
@@ -1347,15 +1353,15 @@
       updateCount(visible.length);
       gridHost.textContent = "";
       if (allItems.length === 0) {
-        showState(gridHost, "No apps yet", "The store catalog is empty right now. Check back soon.");
+        showState(gridHost, t("js.publisher.no-apps-yet", null, "No apps yet"), t("js.portal.the-store-catalog-is-empty-right", null, "The store catalog is empty right now. Check back soon."));
         if (loadMore) loadMore.hidden = true;
         return;
       }
       if (visible.length === 0) {
-        var clearBtn = el("button", "btn btn-primary", "Clear filters");
+        var clearBtn = el("button", "btn btn-primary", t("js.portal.clear-filters", null, "Clear filters"));
         clearBtn.type = "button";
         clearBtn.addEventListener("click", clearFilters);
-        showState(gridHost, "No matches", "No apps match your search. Try a different name or clear the filters.", [clearBtn]);
+        showState(gridHost, t("js.portal.no-matches", null, "No matches"), t("js.portal.no-apps-match-your-search-try-a", null, "No apps match your search. Try a different name or clear the filters."), [clearBtn]);
         if (loadMore) loadMore.hidden = true;
         return;
       }
@@ -1378,7 +1384,7 @@
       typeFilter.textContent = "";
       var all = document.createElement("option");
       all.value = "";
-      all.textContent = "All types";
+      all.textContent = t("js.portal.all-types", null, "All types");
       typeFilter.appendChild(all);
       types.sort();
       for (var j = 0; j < types.length; j++) {
@@ -1458,8 +1464,7 @@
         cacheAndApply(url, res);
       }).catch(function () {
         if (count) count.textContent = "";
-        showState(gridHost, "Store unavailable",
-          "The PlayOS Store catalog could not be loaded. Check your connection and try again.",
+        showState(gridHost, t("js.portal.store-unavailable", null, "Store unavailable"), t("js.portal.the-playos-store-catalog-could-n", null, "The PlayOS Store catalog could not be loaded. Check your connection and try again."),
           [retryButton(load)]);
       });
     }
@@ -1546,13 +1551,12 @@
   }
 
   function showNotFound(host) {
-    document.title = "App not found — PlayOS Store";
+    document.title = t("js.portal.app-not-found-playos-store", null, "App not found — PlayOS Store");
     var back = document.createElement("a");
     back.className = "btn btn-ghost";
     back.href = "/";
-    back.textContent = "Back to the store";
-    showState(host, "App not found",
-      "This app is not in the PlayOS Store catalog. It may have been unpublished or the link may be wrong.",
+    back.textContent = t("js.portal.back-to-the-store", null, "Back to the store");
+    showState(host, t("js.portal.app-not-found", null, "App not found"), t("js.portal.this-app-is-not-in-the-playos-st", null, "This app is not in the PlayOS Store catalog. It may have been unpublished or the link may be wrong."),
       [back]);
   }
 
@@ -1621,10 +1625,10 @@
     btn.addEventListener("click", function () {
       if (!text) return;
       copyText(text).then(function () {
-        btn.textContent = "Copied";
+        btn.textContent = t("js.site.copied", null, "Copied");
         window.setTimeout(function () { btn.textContent = label || "Copy"; }, 1600);
       }).catch(function () {
-        btn.textContent = "Copy failed";
+        btn.textContent = t("js.site.copy-failed", null, "Copy failed");
         window.setTimeout(function () { btn.textContent = label || "Copy"; }, 1600);
       });
     });
@@ -1641,12 +1645,12 @@
     box.id = "shot-lightbox";
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-label", "Screenshot viewer");
+    box.setAttribute("aria-label", t("js.portal.screenshot-viewer", null, "Screenshot viewer"));
     box.hidden = true;
     var inner = el("div", "lightbox-inner");
     var close = el("button", "lightbox-close", "\u00d7");
     close.type = "button";
-    close.setAttribute("aria-label", "Close screenshot viewer");
+    close.setAttribute("aria-label", t("js.portal.close-screenshot-viewer", null, "Close screenshot viewer"));
     var img = document.createElement("img");
     img.className = "lightbox-img";
     img.alt = "";
@@ -1654,10 +1658,10 @@
     var controls = el("div", "lightbox-controls");
     var prev = el("button", "lightbox-prev", "\u2039");
     prev.type = "button";
-    prev.setAttribute("aria-label", "Previous screenshot");
+    prev.setAttribute("aria-label", t("page.index.previous-screenshot", null, "Previous screenshot"));
     var next = el("button", "lightbox-next", "\u203a");
     next.type = "button";
-    next.setAttribute("aria-label", "Next screenshot");
+    next.setAttribute("aria-label", t("page.index.next-screenshot", null, "Next screenshot"));
     controls.appendChild(prev);
     controls.appendChild(next);
     inner.appendChild(close);
@@ -1729,8 +1733,8 @@
 
   function breadcrumbNode(item) {
     var nav = el("nav", "breadcrumb");
-    nav.setAttribute("aria-label", "Breadcrumb");
-    var store = el("a", "", "Store");
+    nav.setAttribute("aria-label", t("js.portal.breadcrumb", null, "Breadcrumb"));
+    var store = el("a", "", t("page.index.store", null, "Store"));
     store.href = catalogHref({});
     nav.appendChild(store);
     var sep1 = el("span", "", "/");
@@ -1801,7 +1805,7 @@
       if (v.channels && v.channels.length) li.appendChild(el("span", "pill", v.channels.join(" \u00b7 ")));
       var vSize = formatSize(v.size);
       if (vSize) li.appendChild(el("span", "", vSize));
-      if (v.version === current) li.appendChild(el("span", "pill", "current"));
+      if (v.version === current) li.appendChild(el("span", "pill", t("js.portal.current", null, "current")));
       list.appendChild(li);
     }
     sec.appendChild(list);
@@ -1882,7 +1886,7 @@
     }
     body.appendChild(head);
     if (publisher) {
-      var byLine = el("p", "detail-publisher", "By ");
+      var byLine = el("p", "detail-publisher", t("js.portal.by", null, "By "));
       var publisherLink = el("a", "", publisher);
       publisherLink.href = catalogHref({ publisher: sanitizePublisher(publisher) });
       byLine.appendChild(publisherLink);
@@ -1906,8 +1910,8 @@
 
     // Install guidance is the primary action; sideload is a disclosure.
     var install = el("div", "install-panel");
-    install.appendChild(el("h2", "", "Install on your PlayOS device"));
-    var installText = el("p", "", "Open the PlayOS Store on your handheld and search for ");
+    install.appendChild(el("h2", "", t("js.portal.install-on-your-playos-device", null, "Install on your PlayOS device")));
+    var installText = el("p", "", t("js.portal.open-the-playos-store-on-your-ha", null, "Open the PlayOS Store on your handheld and search for "));
     installText.appendChild(el("strong", "", item.name));
     installText.appendChild(document.createTextNode("."));
     install.appendChild(installText);
@@ -1915,7 +1919,7 @@
 
     var detailsEl = document.createElement("details");
     detailsEl.className = "sideload";
-    detailsEl.appendChild(el("summary", "", "Sideload / developer download"));
+    detailsEl.appendChild(el("summary", "", t("js.portal.sideload-developer-download", null, "Sideload / developer download")));
     var sbody = el("div", "sideload-body");
     var actions = el("div", "sideload-actions");
     if (item.packageUrl) {
@@ -1923,13 +1927,13 @@
       dl.className = "btn btn-primary";
       dl.href = item.packageUrl;
       dl.setAttribute("download", "");
-      dl.textContent = "Download .gpk";
+      dl.textContent = t("js.portal.download-gpk", null, "Download .gpk");
       actions.appendChild(dl);
     }
     var backLink = document.createElement("a");
     backLink.className = "btn btn-ghost";
     backLink.href = catalogHref({});
-    backLink.textContent = "Back to the store";
+    backLink.textContent = t("js.portal.back-to-the-store", null, "Back to the store");
     actions.appendChild(backLink);
     sbody.appendChild(actions);
     if (item.sha256) {
@@ -1977,7 +1981,7 @@
     body.appendChild(grid);
 
     body.appendChild(el("p", "detail-note",
-      "Install from the PlayOS Store on your PlayOS device. Downloads are signed .gpk packages verified by the store key."));
+      t("js.portal.install-from-the-playos-store-on", null, "Install from the PlayOS Store on your PlayOS device. Downloads are signed .gpk packages verified by the store key.")));
 
     card.appendChild(body);
     host.appendChild(card);
@@ -2000,7 +2004,7 @@
   }
 
   function loadDeepLink(host, appId, url, cached) {
-    showState(host, "Loading app\u2026", "Fetching details from the PlayOS Store catalog.");
+    showState(host, t("js.portal.loading-app", null, "Loading app\u2026"), t("store.app.fetching-details-from-the-playos", null, "Fetching details from the PlayOS Store catalog."));
     var etag = cached ? cached.etag : "";
     fetchCatalog(etag).then(function (res) {
       var rawItems;
@@ -2024,8 +2028,7 @@
       renderDetail(host, item);
       enrichDetail(host, item, collapsed.items);
     }).catch(function () {
-      showState(host, "Store unavailable",
-        "The PlayOS Store catalog could not be loaded. Check your connection and try again.",
+      showState(host, t("js.portal.store-unavailable", null, "Store unavailable"), t("js.portal.the-playos-store-catalog-could-n", null, "The PlayOS Store catalog could not be loaded. Check your connection and try again."),
         [retryButton(function () { loadDeepLink(host, appId, url, cached); })]);
     });
   }
@@ -2097,9 +2100,11 @@
     if (window.location.protocol !== "https:" && window.location.hostname !== "localhost" &&
         window.location.hostname !== "127.0.0.1") return;
     if (isPreview()) return;
-    window.addEventListener("load", function () {
+    var register = function () {
       navigator.serviceWorker.register("/sw.js").catch(function () {});
-    });
+    };
+    if (document.readyState === "complete") register();
+    else window.addEventListener("load", register);
   }
 
   function boot() {
@@ -2158,10 +2163,18 @@
   }
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
+    var startPortal = function () {
+      var api = window.PlayOSI18n;
+      if (api && api.ready && typeof api.ready.then === "function") {
+        api.ready.then(boot);
+      } else {
+        boot();
+      }
+    };
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", boot);
+      document.addEventListener("DOMContentLoaded", startPortal);
     } else {
-      boot();
+      startPortal();
     }
   }
 })();

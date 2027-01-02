@@ -12,7 +12,7 @@
  */
 "use strict";
 
-var VERSION = "playos-store-v9";
+var VERSION = "playos-store-v10";
 var CACHE_PREFIX = "playos-portal-";
 var CACHE_NAME = CACHE_PREFIX + VERSION;
 
@@ -20,9 +20,12 @@ var CACHE_NAME = CACHE_PREFIX + VERSION;
 var SHELL_ASSETS = [
   "/",
   "/assets/tokens.css?v=1",
-  "/assets/portal.css?v=9",
+  "/assets/portal.css?v=10",
   "/assets/config.js?v=3",
-  "/assets/portal.js?v=9"
+  "/assets/i18n.js?v=1",
+  "/i18n/en.json",
+  "/i18n/de.json",
+  "/assets/portal.js?v=10"
 ];
 
 var DATA_PATHS = [
@@ -127,7 +130,7 @@ self.addEventListener("fetch", function (event) {
     event.respondWith(networkFirstNavigate(req));
     return;
   }
-  if (url.pathname.indexOf("/assets/") === 0) {
+  if (url.pathname.indexOf("/assets/") === 0 || url.pathname.indexOf("/i18n/") === 0) {
     event.respondWith(cacheFirst(req));
     return;
   }

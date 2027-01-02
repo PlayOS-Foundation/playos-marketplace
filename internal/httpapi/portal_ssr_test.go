@@ -54,8 +54,8 @@ func TestPortalAppHeadInjectionAndMetadata(t *testing.T) {
 		`data-page="app"`,
 		`id="app-detail"`,
 		`id="back-link"`,
-		`/assets/portal.js?v=9`,
-		`/assets/portal.css?v=9`,
+		`/assets/portal.js?v=10`,
+		`/assets/portal.css?v=10`,
 		`connect-src 'self' https://auth.playos.dev;`,
 	} {
 		if !strings.Contains(html, want) {

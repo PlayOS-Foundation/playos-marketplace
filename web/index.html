@@ -19,32 +19,33 @@
   <link rel="preload" href="/assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/SpaceGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/tokens.css?v=1">
-  <link rel="stylesheet" href="/assets/portal.css?v=9">
+  <link rel="stylesheet" href="/assets/portal.css?v=10">
   <script defer src="/assets/config.js?v=3"></script>
-  <script defer src="/assets/portal.js?v=9"></script>
+  <script defer src="/assets/i18n.js?v=1"></script>
+  <script defer src="/assets/portal.js?v=10"></script>
 </head>
 <body data-page="catalog">
 
-  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main" data-i18n="store.index.skip-to-content">Skip to content</a>
 
-  <nav class="nav" aria-label="Main">
+  <nav class="nav" aria-label="Main" data-i18n-attr="aria-label:store.index.main">
     <div class="wrap nav-inner">
-      <a class="brand" href="/" aria-label="PlayOS Store home">
+      <a class="brand" href="/" aria-label="PlayOS Store home" data-i18n-attr="aria-label:store.index.playos-store-home">
         <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
           <rect width="32" height="32" rx="7" fill="#5cc8ff" fill-opacity="0.14"/>
           <rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#5cc8ff" stroke-opacity="0.4"/>
           <path d="M12.5 10.5v11l10-5.5z" fill="#5cc8ff"/>
         </svg>
-        <span class="brand-name">PlayOS</span>
-        <span class="brand-sub">Store</span>
+        <span class="brand-name" data-i18n="store.index.playos">PlayOS</span>
+        <span class="brand-sub" data-i18n="store.index.store">Store</span>
       </a>
       <div class="nav-links">
-        <a class="nav-hide-sm" href="#catalog">Catalog</a>
-        <a class="nav-hide-sm" href="https://playos.dev/" rel="noopener">PlayOS.dev</a>
-        <a class="nav-hide-sm" href="https://playos-foundation.github.io/playos-spec/" target="_blank" rel="noopener">Docs</a>
+        <a class="nav-hide-sm" href="#catalog" data-i18n="store.index.catalog">Catalog</a>
+        <a class="nav-hide-sm" href="https://playos.dev/" rel="noopener" data-i18n="store.index.playos-dev">PlayOS.dev</a>
+        <a class="nav-hide-sm" href="https://playos-foundation.github.io/playos-spec/" target="_blank" rel="noopener" data-i18n="store.index.docs">Docs</a>
         <span class="auth-area" id="auth-area">
-          <a data-auth-login href="https://auth.playos.dev/auth/login">Sign in</a>
-          <a data-auth-register class="nav-cta" href="https://auth.playos.dev/auth/register">Sign up</a>
+          <a data-auth-login href="https://auth.playos.dev/auth/login" data-i18n="store.index.sign-in">Sign in</a>
+          <a data-auth-register class="nav-cta" href="https://auth.playos.dev/auth/register" data-i18n="store.index.sign-up">Sign up</a>
         </span>
       </div>
     </div>
@@ -53,8 +54,8 @@
   <header class="hero" id="top">
     <div class="wrap">
       <span class="eyebrow"><span class="dot"></span>Official Store</span>
-      <h1>Play<span class="accent">OS</span> Store</h1>
-      <p class="tagline">Games, demos and tools for your PlayOS handheld.</p>
+      <h1>Play<span class="accent" data-i18n="store.index.os">OS</span> Store</h1>
+      <p class="tagline" data-i18n="store.index.games-demos-and-tools-for-your-p">Games, demos and tools for your PlayOS handheld.</p>
       <p class="lede">Browse the signed PlayOS Store catalog, open an app for details and download its <code>.gpk</code> package. Sign in with your PlayOSUniverse account to keep your identity with you, then install right from the PlayOS Store on your device.</p>
     </div>
   </header>
@@ -64,27 +65,27 @@
       <div class="wrap">
         <div class="front-card">
           <span class="eyebrow"><span class="dot"></span>PlayOSUniverse account</span>
-          <h2 class="front-title">Sign in to enter the PlayOS Store</h2>
-          <p class="front-lede">Your PlayOSUniverse account carries your identity across PlayOS. Sign in to browse the store, download packages and continue on your handheld — or keep browsing the catalog without an account.</p>
+          <h2 class="front-title" data-i18n="store.index.sign-in-to-enter-the-playos-stor">Sign in to enter the PlayOS Store</h2>
+          <p class="front-lede" data-i18n="store.index.your-playosuniverse-account-carr">Your PlayOSUniverse account carries your identity across PlayOS. Sign in to browse the store, download packages and continue on your handheld — or keep browsing the catalog without an account.</p>
           <div class="front-actions cta-row">
-            <a class="btn btn-primary" id="front-signin" data-auth-login href="https://auth.playos.dev/auth/login">Sign in</a>
-            <a class="btn btn-ghost" id="front-signup" data-auth-register href="https://auth.playos.dev/auth/register">Create account</a>
+            <a class="btn btn-primary" id="front-signin" data-auth-login href="https://auth.playos.dev/auth/login" data-i18n="store.index.sign-in">Sign in</a>
+            <a class="btn btn-ghost" id="front-signup" data-auth-register href="https://auth.playos.dev/auth/register" data-i18n="store.index.create-account">Create account</a>
           </div>
           <div class="front-features">
             <div class="front-feature">
-              <h3>Signed packages</h3>
+              <h3 data-i18n="store.index.signed-packages">Signed packages</h3>
               <p>Free content first — every download is a signed <code>.gpk</code> verified by the store key.</p>
             </div>
             <div class="front-feature">
-              <h3>One identity</h3>
-              <p>Link the same PlayOSUniverse account to your PlayOS handheld with a short code.</p>
+              <h3 data-i18n="store.index.one-identity">One identity</h3>
+              <p data-i18n="store.index.link-the-same-playosuniverse-acc">Link the same PlayOSUniverse account to your PlayOS handheld with a short code.</p>
             </div>
             <div class="front-feature">
-              <h3>Always optional</h3>
-              <p>PlayOS works offline without an account — and the catalog stays open to browse.</p>
+              <h3 data-i18n="store.index.always-optional">Always optional</h3>
+              <p data-i18n="store.index.playos-works-offline-without-an">PlayOS works offline without an account — and the catalog stays open to browse.</p>
             </div>
           </div>
-          <a class="front-guest" id="browse-guest" href="#catalog">Browse the catalog without signing in →</a>
+          <a class="front-guest" id="browse-guest" href="#catalog" data-i18n="store.index.browse-the-catalog-without-signi">Browse the catalog without signing in →</a>
         </div>
       </div>
     </section>
@@ -100,27 +101,27 @@
               <circle cx="11" cy="11" r="7"/>
               <path d="m20 20-3.4-3.4"/>
             </svg>
-            <label class="sr-only" for="search-input">Search apps</label>
-            <input class="search-input" id="search-input" type="search" placeholder="Search apps…" autocomplete="off" spellcheck="false">
+            <label class="sr-only" for="search-input" data-i18n="store.index.search-apps-2">Search apps</label>
+            <input class="search-input" id="search-input" type="search" placeholder="Search apps…" autocomplete="off" spellcheck="false" data-i18n-attr="placeholder:store.index.search-apps">
           </div>
-          <label class="sr-only" for="type-filter">Filter by type</label>
+          <label class="sr-only" for="type-filter" data-i18n="store.index.filter-by-type">Filter by type</label>
           <select class="type-select" id="type-filter" disabled>
-            <option value="">All types</option>
+            <option value="" data-i18n="store.index.all-types">All types</option>
           </select>
-          <label class="sr-only" for="publisher-filter">Filter by publisher</label>
+          <label class="sr-only" for="publisher-filter" data-i18n="store.index.filter-by-publisher">Filter by publisher</label>
           <select class="type-select" id="publisher-filter" disabled>
-            <option value="">All publishers</option>
+            <option value="" data-i18n="store.index.all-publishers">All publishers</option>
           </select>
-          <label class="sr-only" for="sort-select">Sort apps</label>
+          <label class="sr-only" for="sort-select" data-i18n="store.index.sort-apps">Sort apps</label>
           <select class="type-select" id="sort-select">
-            <option value="name">Sort: name</option>
-            <option value="size">Sort: size</option>
-            <option value="updated" disabled>Sort: recently updated</option>
+            <option value="name" data-i18n="store.index.sort-name">Sort: name</option>
+            <option value="size" data-i18n="store.index.sort-size">Sort: size</option>
+            <option value="updated" disabled data-i18n="store.index.sort-recently-updated">Sort: recently updated</option>
           </select>
           <span class="result-count" id="result-count" aria-live="polite"></span>
         </div>
 
-        <div class="chip-row" id="category-chips" role="group" aria-label="Filter by category" hidden></div>
+        <div class="chip-row" id="category-chips" role="group" aria-label="Filter by category" hidden data-i18n-attr="aria-label:store.index.filter-by-category"></div>
 
         <div class="shelves" id="shelves" hidden></div>
 
@@ -128,29 +129,29 @@
 
         <div id="catalog-list">
           <div class="state">
-            <h2>Loading catalog…</h2>
-            <p>Fetching the signed PlayOS Store catalog.</p>
+            <h2 data-i18n="store.index.loading-catalog">Loading catalog…</h2>
+            <p data-i18n="store.index.fetching-the-signed-playos-store">Fetching the signed PlayOS Store catalog.</p>
           </div>
         </div>
 
         <div class="load-more-row">
-          <button class="btn btn-ghost" id="load-more" type="button" hidden>Load more</button>
+          <button class="btn btn-ghost" id="load-more" type="button" hidden data-i18n="store.index.load-more">Load more</button>
         </div>
 
         <details class="store-verify" id="store-verify">
-          <summary>How downloads are verified</summary>
+          <summary data-i18n="store.index.how-downloads-are-verified">How downloads are verified</summary>
           <div class="store-verify-body">
-            <p><strong id="store-verify-name">PlayOS Store</strong> publishes a signed catalog and signed <code>.gpk</code> packages. The catalog is signed by the store key, and every package carries a signature plus per-file SHA-256 and Merkle checksums that the PlayOS Store verifies before installing.</p>
+            <p><strong id="store-verify-name" data-i18n="store.index.playos-store">PlayOS Store</strong> publishes a signed catalog and signed <code>.gpk</code> packages. The catalog is signed by the store key, and every package carries a signature plus per-file SHA-256 and Merkle checksums that the PlayOS Store verifies before installing.</p>
             <p class="store-verify-meta">Store key fingerprint: <code id="store-key-fingerprint">—</code></p>
             <p class="store-verify-meta">Catalog published: <span data-catalog-generated>—</span></p>
-            <p><a href="https://playos-foundation.github.io/playos-spec/package-format.html" target="_blank" rel="noopener">Read the package format specification</a></p>
+            <p><a href="https://playos-foundation.github.io/playos-spec/package-format.html" target="_blank" rel="noopener" data-i18n="store.index.read-the-package-format-specific">Read the package format specification</a></p>
           </div>
         </details>
 
         <noscript>
           <div class="state">
-            <h2>JavaScript is required</h2>
-            <p>Enable JavaScript to browse the PlayOS Store catalog, or use the PlayOS Store on your device.</p>
+            <h2 data-i18n="store.index.javascript-is-required">JavaScript is required</h2>
+            <p data-i18n="store.index.enable-javascript-to-browse-the">Enable JavaScript to browse the PlayOS Store catalog, or use the PlayOS Store on your device.</p>
           </div>
         </noscript>
       </div>
@@ -166,34 +167,34 @@
               <rect width="32" height="32" rx="7" fill="#5cc8ff" fill-opacity="0.14"/>
               <path d="M12.5 10.5v11l10-5.5z" fill="#5cc8ff"/>
             </svg>
-            <span class="brand-name">PlayOS</span>
-            <span class="brand-sub">Store</span>
+            <span class="brand-name" data-i18n="store.index.playos">PlayOS</span>
+            <span class="brand-sub" data-i18n="store.index.store">Store</span>
           </a>
           <img id="store-logo" class="store-logo" alt="" hidden>
-          <p>The official PlayOS Store — games packaged as signed .gpk bundles for your handheld. Served by <span id="store-name-footer">PlayOS Store</span>. <span id="store-description" data-store-description hidden></span> <a id="store-homepage" rel="noopener" hidden>Store homepage</a></p>
+          <p>The official PlayOS Store — games packaged as signed .gpk bundles for your handheld. Served by <span id="store-name-footer" data-i18n="store.index.playos-store">PlayOS Store</span>. <span id="store-description" data-store-description hidden></span> <a id="store-homepage" rel="noopener" hidden data-i18n="store.index.store-homepage">Store homepage</a></p>
         </div>
         <div class="footer-col">
-          <h4>Store</h4>
-          <a href="/">Browse apps</a>
-          <a href="https://playos.dev/" rel="noopener">PlayOS.dev</a>
-          <a href="https://playos-foundation.github.io/playos-spec/" target="_blank" rel="noopener">Documentation</a>
+          <h4 data-i18n="store.index.store">Store</h4>
+          <a href="/" data-i18n="store.index.browse-apps">Browse apps</a>
+          <a href="https://playos.dev/" rel="noopener" data-i18n="store.index.playos-dev">PlayOS.dev</a>
+          <a href="https://playos-foundation.github.io/playos-spec/" target="_blank" rel="noopener" data-i18n="store.index.documentation">Documentation</a>
         </div>
         <div class="footer-col">
-          <h4>PlayOSUniverse</h4>
-          <a data-auth-login href="https://auth.playos.dev/auth/login">Sign in</a>
-          <a data-auth-register href="https://auth.playos.dev/auth/register">Create account</a>
+          <h4 data-i18n="store.index.playosuniverse">PlayOSUniverse</h4>
+          <a data-auth-login href="https://auth.playos.dev/auth/login" data-i18n="store.index.sign-in">Sign in</a>
+          <a data-auth-register href="https://auth.playos.dev/auth/register" data-i18n="store.index.create-account">Create account</a>
         </div>
         <div class="footer-col">
-          <h4>Developers</h4>
-          <a href="https://playos-foundation.github.io/playos-spec/marketplace.html" target="_blank" rel="noopener">Publish to the Store</a>
-          <a href="https://playos-foundation.github.io/playos-spec/package-format.html" target="_blank" rel="noopener">.gpk package format</a>
-          <a href="https://github.com/PlayOS-Foundation" target="_blank" rel="noopener">GitHub</a>
+          <h4 data-i18n="store.index.developers">Developers</h4>
+          <a href="https://playos-foundation.github.io/playos-spec/marketplace.html" target="_blank" rel="noopener" data-i18n="store.index.publish-to-the-store">Publish to the Store</a>
+          <a href="https://playos-foundation.github.io/playos-spec/package-format.html" target="_blank" rel="noopener" data-i18n="store.index.gpk-package-format">.gpk package format</a>
+          <a href="https://github.com/PlayOS-Foundation" target="_blank" rel="noopener" data-i18n="store.index.github">GitHub</a>
         </div>
       </div>
       <div class="footer-bottom">
-        <span>© 2026 PlayOS Foundation</span>
-        <span>Linux® is the registered trademark of Linus Torvalds. ASUS and ROG are trademarks of their respective owners.</span>
-        <span><a href="https://playos.dev/licenses.html" target="_blank" rel="noopener">Licenses</a> · <a href="https://playos.dev/terms.html" target="_blank" rel="noopener">Terms</a></span>
+        <span data-i18n="store.index.2026-playos-foundation">© 2026 PlayOS Foundation</span>
+        <span data-i18n="store.index.linux-is-the-registered-trademar">Linux® is the registered trademark of Linus Torvalds. ASUS and ROG are trademarks of their respective owners.</span>
+        <span><a href="https://playos.dev/licenses.html" target="_blank" rel="noopener" data-i18n="store.index.licenses">Licenses</a> · <a href="https://playos.dev/terms.html" target="_blank" rel="noopener" data-i18n="store.index.terms">Terms</a></span>
       </div>
     </div>
   </footer>

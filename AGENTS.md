@@ -76,9 +76,16 @@ The historical `.play` extension is superseded by **`.gpk`**.
   successful `.gpk` GETs, owner/admin `…/packages/{app}/{ver}/stats` and owner/admin-only
   `downloads` in package DTOs (public detail unchanged); portal `featured.json`/`New` shelves,
   store theming, service worker `web/sw.js` (embedded + `GET /sw.js` headers; Caddy route in
-  `playos-cloud`); portal asset pins `portal.css?v=9`/`portal.js?v=9`; `web-test` runs
+  `playos-cloud`); portal asset pins `portal.css?v=10`/`portal.js?v=10`/`i18n.js?v=1`; `web-test` runs
   `serve.py` with `serviceWorkers: "block"` by default plus `storefront.spec.js` and
   `offline.spec.js`.
+- **Localization (Sprint 150):** `web/i18n/{en,de}.json` + `web/assets/i18n.js`
+  (SPDX, `PlayOSI18n` loader, `?lang=`/`localStorage`, `data-i18n`/`data-i18n-attr`,
+  footer switcher); `web/embed.go` embeds `i18n`; `web/tools/i18n-check.py` parity
+  + usage checker wired into CI; `portal.js` boot waits on `PlayOSI18n.ready` and
+  wraps JS UI strings in `t("key", null, "fallback")`; SW `playos-store-v10`
+  precaches and cache-first serves `/i18n/*`; `notfound.html` stays English
+  (`script-src 'none'`); LHCI script budget 98,304 B.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
   builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
   uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`
