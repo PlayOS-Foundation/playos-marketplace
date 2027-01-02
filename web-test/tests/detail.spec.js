@@ -209,3 +209,34 @@ test("View Transitions are used only when motion is allowed", async ({ browser }
   expect(reducedCalls).toBe(0);
   await reducedCtx.close();
 });
+
+// The listing hands a possibly stale (cached) catalog item to the detail page;
+// the fresh GET /apps/{id} versions must upgrade the rendered version so the
+// badges, release notes and version history agree on the newest version.
+test("detail upgrades a stale handed-over catalog version", async ({ page }) => {
+  const state = newState();
+  await installRoutes(page, state);
+  await page.addInitScript(() => {
+    sessionStorage.setItem("playos.catalog.handoff", JSON.stringify({
+      savedAt: Date.now(),
+      items: [{
+        app_id: "com.example.app00",
+        name: "App 00",
+        version: "1.0.0",
+        description: "stale",
+        type: "theme",
+        size: 1000,
+        sha256: "a".repeat(64),
+        iconUrl: "",
+        packageUrl: "https://store.playos.dev/packages/com.example.app00/1.0.0/app00.gpk"
+      }]
+    }));
+  });
+  await page.goto(`${BASE}/app/com.example.app00`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".detail-badges")).toContainText("version 2.0.0");
+  await expect(page.locator(".detail-badges")).toContainText("900 B");
+  await expect(page.locator(".release-notes")).toContainText("Version 2.0.0 release notes");
+  const firstVersion = page.locator(".version-item").first();
+  await expect(firstVersion).toContainText("v2.0.0");
+  await expect(firstVersion).toContainText("current");
+});

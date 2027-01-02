@@ -12,7 +12,7 @@
  */
 "use strict";
 
-var VERSION = "playos-store-v13";
+var VERSION = "playos-store-v14";
 var CACHE_PREFIX = "playos-portal-";
 var CACHE_NAME = CACHE_PREFIX + VERSION;
 
@@ -25,7 +25,7 @@ var SHELL_ASSETS = [
   "/assets/i18n.js?v=1",
   "/i18n/en.json",
   "/i18n/de.json",
-  "/assets/portal.js?v=13"
+  "/assets/portal.js?v=14"
 ];
 
 var DATA_PATHS = [

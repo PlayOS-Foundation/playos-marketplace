@@ -102,7 +102,13 @@ test("card → detail uses the sessionStorage handoff with no second catalog req
   await page.waitForURL(/app\.html\?id=/);
   await page.waitForSelector(".detail-title");
   await expect(page.locator(".detail-title")).toHaveText(targetName);
-  expect(state.catalogRequests.length).toBe(requestsBefore);
+  // The handoff paints immediately; the detail page then revalidates the cached
+  // catalog once (conditional If-None-Match) so a stale handoff item upgrades.
+  await page.waitForTimeout(150);
+  expect(state.catalogRequests.length).toBeLessThanOrEqual(requestsBefore + 1);
+  for (const inm of state.catalogRequests.slice(requestsBefore)) {
+    expect(inm).toBe('"cat-v1"');
+  }
   await expect(page.locator("#store-badge")).toHaveText("Test Store · official");
   await expect(page.locator("#detail-source")).toHaveText("Test Store");
 

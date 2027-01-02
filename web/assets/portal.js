@@ -313,7 +313,9 @@
           published_at: typeof v.published_at === "string" ? v.published_at : "",
           release_notes: typeof v.release_notes === "string" ? v.release_notes : "",
           channels: channels,
-          architecture: typeof v.architecture === "string" ? v.architecture : ""
+          architecture: typeof v.architecture === "string" ? v.architecture : "",
+          url: safeStoreUrl(v.url, true) || "",
+          icon_url: safeStoreUrl(v.icon_url, true) || ""
         });
       }
     }
@@ -2093,6 +2095,35 @@
     });
   }
 
+  // Revalidate the cached catalog for a detail page and re-render when the app's
+  // newest published version changed (e.g. a stale handoff/cache item).
+  function revalidateDetailCatalog(host, appId, url, cached) {
+    var etag = cached ? cached.etag : "";
+    fetchCatalog(etag).then(function (res) {
+      if (res.notModified) {
+        setOffline(false);
+        if (res.generatedAt) setCatalogGenerated(res.generatedAt);
+        return;
+      }
+      setOffline(false);
+      if (cached && res.bodyHash === cached.bodyHash) {
+        if (res.generatedAt) setCatalogGenerated(res.generatedAt);
+        return;
+      }
+      writeCache(url, {
+        etag: res.etag, bodyHash: res.bodyHash, generatedAt: res.generatedAt, items: res.rawItems
+      });
+      var nextCollapsed = collapseLatest(res.rawItems);
+      var nextItem = findItem(nextCollapsed.items, appId);
+      if (!nextItem) return;
+      if (res.generatedAt) setCatalogGenerated(res.generatedAt);
+      renderDetail(host, nextItem);
+      enrichDetail(host, nextItem, nextCollapsed.items);
+    }).catch(function () {
+      setOffline(true);
+    });
+  }
+
   function initAppPage() {
     var host = document.getElementById("app-detail");
     if (!host) return;
@@ -2115,6 +2146,7 @@
       if (handed) {
         renderDetail(host, handed);
         enrichDetail(host, handed, handoff.items);
+        revalidateDetailCatalog(host, appId, catalogUrl(), readCache(catalogUrl()));
         return;
       }
     }
@@ -2128,25 +2160,7 @@
         setCatalogGenerated(cached.generatedAt);
         renderDetail(host, cachedItem);
         enrichDetail(host, cachedItem, collapsed.items);
-        fetchCatalog(cached.etag).then(function (res) {
-          if (res.notModified) { setOffline(false); return; }
-          setOffline(false);
-          if (res.bodyHash === cached.bodyHash) {
-            if (res.generatedAt) setCatalogGenerated(res.generatedAt);
-            return;
-          }
-          writeCache(url, {
-            etag: res.etag, bodyHash: res.bodyHash, generatedAt: res.generatedAt, items: res.rawItems
-          });
-          var nextCollapsed = collapseLatest(res.rawItems);
-          var nextItem = findItem(nextCollapsed.items, appId);
-          if (!nextItem) { showNotFound(host); return; }
-          if (res.generatedAt) setCatalogGenerated(res.generatedAt);
-          renderDetail(host, nextItem);
-          enrichDetail(host, nextItem, nextCollapsed.items);
-        }).catch(function () {
-          setOffline(true);
-        });
+        revalidateDetailCatalog(host, appId, url, cached);
         return;
       }
     }
