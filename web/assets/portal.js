@@ -339,10 +339,34 @@
     return copy;
   }
 
+  function sanitizePublisher(raw) {
+    if (typeof raw !== "string") return "";
+    var value = raw.trim();
+    if (!value || value.length > 80 || /[\u0000-\u001f\u007f]/.test(value)) return "";
+    return value;
+  }
+
+  function availablePublishers(items, meta) {
+    if (!Array.isArray(items) || !meta) return [];
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var m = meta[items[i].app_id];
+      if (!m || typeof m.publisher !== "string") continue;
+      var name = sanitizePublisher(m.publisher);
+      if (!name || seen[name]) continue;
+      seen[name] = true;
+      out.push(name);
+    }
+    out.sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: "base" }); });
+    return out;
+  }
+
   function computeVisible(items, state, meta) {
     var query = String((state && state.q) || "").trim().toLowerCase();
     var type = (state && state.type) || "";
     var category = (state && state.category) || "";
+    var publisher = sanitizePublisher((state && state.publisher) || "");
     var visible = [];
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
@@ -350,6 +374,10 @@
       if (category) {
         var m = meta && meta[item.app_id];
         if (!m || !m.categories || m.categories.indexOf(category) === -1) continue;
+      }
+      if (publisher) {
+        var pm = meta && meta[item.app_id];
+        if (!pm || sanitizePublisher(pm.publisher) !== publisher) continue;
       }
       if (query) {
         var haystack = (item.name + " " + item.app_id + " " + item.description).toLowerCase();
@@ -370,6 +398,7 @@
       q: (params.get("q") || "").trim(),
       type: params.get("type") || "",
       category: category,
+      publisher: sanitizePublisher(params.get("publisher") || ""),
       sort: sort
     };
   }
@@ -379,6 +408,7 @@
     if (state.q) params.set("q", state.q); else params.delete("q");
     if (state.type) params.set("type", state.type); else params.delete("type");
     if (state.category) params.set("category", state.category); else params.delete("category");
+    if (state.publisher) params.set("publisher", state.publisher); else params.delete("publisher");
     if (state.sort && state.sort !== "name") params.set("sort", state.sort); else params.delete("sort");
     var qs = params.toString();
     return (pathname || "/") + (qs ? "?" + qs : "");
@@ -978,6 +1008,7 @@
     var gridHost = document.getElementById("catalog-list");
     var search = document.getElementById("search-input");
     var typeFilter = document.getElementById("type-filter");
+    var publisherFilter = document.getElementById("publisher-filter");
     var sortSelect = document.getElementById("sort-select");
     var count = document.getElementById("result-count");
     var loadMore = document.getElementById("load-more");
@@ -996,6 +1027,7 @@
     var firstRenderPending = true;
     var metaIndex = null;
     var chipsKey = "";
+    var publishersKey = "";
     var metaPromise = null;
     var shelvesHost = document.getElementById("shelves");
     var featuredEntries = [];
@@ -1054,6 +1086,41 @@
       }
     }
 
+    function syncPublishers() {
+      if (!publisherFilter) return;
+      var publishers = availablePublishers(allItems, metaIndex);
+      var key = publishers.join("\u001f");
+      if (key !== publishersKey) {
+        publishersKey = key;
+        publisherFilter.textContent = "";
+        var all = document.createElement("option");
+        all.value = "";
+        all.textContent = "All publishers";
+        publisherFilter.appendChild(all);
+        for (var i = 0; i < publishers.length; i++) {
+          var opt = document.createElement("option");
+          opt.value = publishers[i];
+          opt.textContent = publishers[i];
+          publisherFilter.appendChild(opt);
+        }
+        publisherFilter.disabled = publishers.length < 2;
+      }
+      var found = false;
+      for (var j = 0; j < publisherFilter.options.length; j++) {
+        if (publisherFilter.options[j].value === state.publisher) found = true;
+      }
+      publisherFilter.value = found ? state.publisher : "";
+    }
+
+    function applyPublisherAvailability() {
+      if (!publisherFilter || !loaded || !metaIndex) return;
+      var publishers = availablePublishers(allItems, metaIndex);
+      if (state.publisher && publishers.indexOf(state.publisher) === -1) {
+        state.publisher = "";
+        replaceURL();
+      }
+    }
+
     function syncControls() {
       if (search) search.value = state.q;
       if (sortSelect) {
@@ -1070,6 +1137,7 @@
         }
         typeFilter.value = found ? state.type : "";
       }
+      syncPublishers();
       syncChips();
     }
 
@@ -1083,6 +1151,7 @@
         state.sort = "name";
         replaceURL();
       }
+      applyPublisherAvailability();
       syncControls();
       if (loaded) render();
     }
@@ -1142,7 +1211,7 @@
     }
 
     function clearFilters() {
-      state = { q: "", type: "", category: "", sort: "name" };
+      state = { q: "", type: "", category: "", publisher: "", sort: "name" };
       visibleCount = PAGE_SIZE;
       syncControls();
       replaceURL();
@@ -1151,7 +1220,7 @@
 
     function updateCount(total) {
       if (!count) return;
-      var filtered = !!(state.q || state.type || state.category);
+      var filtered = !!(state.q || state.type || state.category || state.publisher);
       count.textContent = filtered
         ? total + " of " + allItems.length + " apps"
         : allItems.length + (allItems.length === 1 ? " app" : " apps");
@@ -1217,7 +1286,7 @@
 
     function renderShelves() {
       if (!shelvesHost) return;
-      var filtered = !!(state.q || state.type || state.category);
+      var filtered = !!(state.q || state.type || state.category || state.publisher);
       if (!loaded || filtered) {
         shelvesHost.hidden = true;
         shelvesHost.textContent = "";
@@ -1332,6 +1401,7 @@
       allItems = sortItems(collapsed.items, "name");
       loaded = true;
       fillTypes(allItems);
+      applyPublisherAvailability();
       syncControls();
       var badCount = (skipped || 0) + collapsed.skipped;
       if (badCount > 0) {
@@ -1404,6 +1474,14 @@
     if (typeFilter) {
       typeFilter.addEventListener("change", function () {
         state.type = typeFilter.value;
+        visibleCount = PAGE_SIZE;
+        pushURL();
+        renderWithTransition();
+      });
+    }
+    if (publisherFilter) {
+      publisherFilter.addEventListener("change", function () {
+        state.publisher = sanitizePublisher(publisherFilter.value);
         visibleCount = PAGE_SIZE;
         pushURL();
         renderWithTransition();
@@ -1802,7 +1880,13 @@
       badges.appendChild(el("span", "badge", "API " + item.min_api));
     }
     body.appendChild(head);
-    if (publisher) body.appendChild(el("p", "detail-publisher", "By " + publisher));
+    if (publisher) {
+      var byLine = el("p", "detail-publisher", "By ");
+      var publisherLink = el("a", "", publisher);
+      publisherLink.href = catalogHref({ publisher: sanitizePublisher(publisher) });
+      byLine.appendChild(publisherLink);
+      body.appendChild(byLine);
+    }
     if (metadata && Array.isArray(metadata.categories) && metadata.categories.length) {
       var chipRow = el("div", "detail-chips");
       for (var c = 0; c < metadata.categories.length; c++) {
@@ -2049,6 +2133,7 @@
     collapseLatest: collapseLatest,
     sortItems: sortItems,
     computeVisible: computeVisible,
+    availablePublishers: availablePublishers,
     readURLState: readURLState,
     buildURL: buildURL,
     parseCache: parseCache,

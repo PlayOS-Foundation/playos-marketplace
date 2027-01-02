@@ -11,7 +11,7 @@
  */
 "use strict";
 
-var VERSION = "playos-store-v8";
+var VERSION = "playos-store-v9";
 var CACHE_PREFIX = "playos-portal-";
 var CACHE_NAME = CACHE_PREFIX + VERSION;
 
@@ -21,7 +21,7 @@ var SHELL_ASSETS = [
   "/assets/tokens.css?v=1",
   "/assets/portal.css?v=8",
   "/assets/config.js?v=3",
-  "/assets/portal.js?v=7"
+  "/assets/portal.js?v=8"
 ];
 
 var DATA_PATHS = [

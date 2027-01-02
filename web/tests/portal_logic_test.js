@@ -162,13 +162,59 @@ check("safeScreenshotUrl enforces the https host allowlist", function () {
 });
 
 check("readURLState defaults and validates sort/category", function () {
-  assert.deepStrictEqual(portal.readURLState(""), { q: "", type: "", category: "", sort: "name" });
+  assert.deepStrictEqual(portal.readURLState(""),
+    { q: "", type: "", category: "", publisher: "", sort: "name" });
   assert.deepStrictEqual(portal.readURLState("?q=+puzzle+&type=game&sort=size"),
-    { q: "puzzle", type: "game", category: "", sort: "size" });
+    { q: "puzzle", type: "game", category: "", publisher: "", sort: "size" });
   assert.strictEqual(portal.readURLState("?sort=bogus").sort, "name");
   assert.strictEqual(portal.readURLState("?sort=updated").sort, "updated");
   assert.strictEqual(portal.readURLState("?category=puzzle").category, "puzzle");
   assert.strictEqual(portal.readURLState("?category=Bad%20Value").category, "");
+  assert.strictEqual(portal.readURLState("?publisher=Example+Studio").publisher, "Example Studio");
+  assert.strictEqual(portal.readURLState("?publisher=%20%20").publisher, "");
+  assert.strictEqual(portal.readURLState("?publisher=bad%01value").publisher, "");
+  assert.strictEqual(portal.readURLState("?publisher=" + "x".repeat(81)).publisher, "");
+});
+
+check("availablePublishers lists sorted unique publishers from the meta index", function () {
+  var items = [
+    { app_id: "com.example.a" }, { app_id: "com.example.b" }, { app_id: "com.example.c" },
+  ];
+  var meta = {
+    "com.example.a": { publisher: "Example Studio" },
+    "com.example.b": { publisher: "Example Labs" },
+    "com.example.c": { publisher: "  Example Studio  " },
+  };
+  assert.deepStrictEqual(portal.availablePublishers(items, meta), ["Example Labs", "Example Studio"]);
+  assert.deepStrictEqual(portal.availablePublishers(items, null), []);
+  assert.deepStrictEqual(portal.availablePublishers([], meta), []);
+  assert.deepStrictEqual(portal.availablePublishers(items, { "com.example.a": { publisher: "bad\u0001" } }), []);
+});
+
+check("computeVisible filters by publisher through the meta index", function () {
+  var items = [
+    { app_id: "com.example.a", name: "Alpha", type: "game" },
+    { app_id: "com.example.b", name: "Beta", type: "game" },
+    { app_id: "com.example.c", name: "Gamma", type: "theme" },
+  ];
+  var meta = {
+    "com.example.a": { publisher: "Example Studio" },
+    "com.example.b": { publisher: "Example Labs" },
+    "com.example.c": { publisher: "Example Studio" },
+  };
+  var studio = portal.computeVisible(items, { q: "", type: "", publisher: "Example Studio", sort: "name" }, meta);
+  assert.deepStrictEqual(studio.map(function (i) { return i.app_id; }), ["com.example.a", "com.example.c"]);
+  var studioGames = portal.computeVisible(items,
+    { q: "", type: "game", publisher: "Example Studio", sort: "name" }, meta);
+  assert.deepStrictEqual(studioGames.map(function (i) { return i.app_id; }), ["com.example.a"]);
+  var noMeta = portal.computeVisible(items, { q: "", type: "", publisher: "Example Studio", sort: "name" }, null);
+  assert.deepStrictEqual(noMeta, []);
+  var combined = portal.computeVisible(items,
+    { q: "gamma", type: "", publisher: "Example Studio", sort: "name" }, meta);
+  assert.deepStrictEqual(combined.map(function (i) { return i.app_id; }), ["com.example.c"]);
+  var none = portal.computeVisible(items,
+    { q: "beta", type: "", publisher: "Example Studio", sort: "name" }, meta);
+  assert.deepStrictEqual(none, []);
 });
 
 check("buildURL preserves unrelated params (preview catalog) and drops defaults", function () {
@@ -177,6 +223,9 @@ check("buildURL preserves unrelated params (preview catalog) and drops defaults"
   var defaults = portal.buildURL("/", "?catalog=catalog.json&q=star&type=game&sort=size",
     { q: "", type: "", sort: "name" });
   assert.strictEqual(defaults, "/?catalog=catalog.json");
+  var publisherUrl = portal.buildURL("/", "", { q: "", type: "", publisher: "Example Studio", sort: "name" });
+  assert.strictEqual(publisherUrl, "/?publisher=Example+Studio");
+  assert.strictEqual(portal.buildURL("/", "?publisher=Old", { q: "", type: "", sort: "name" }), "/");
   assert.strictEqual(portal.buildURL("/", "?q=old", { q: "new name", type: "", sort: "name" }), "/?q=new+name");
 });
 

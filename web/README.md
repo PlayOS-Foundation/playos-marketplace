@@ -101,7 +101,12 @@ front page.
 - Catalog: category chips (`?category=`) and "Recently updated" sort (`?sort=updated`) from
   `meta.json`; hidden/disabled when metadata is unavailable. View Transitions are
   progressive (`startViewTransition` / `@view-transition`) and disabled under reduced motion.
-- Asset versions: `portal.css?v=8`, `portal.js?v=7`, `config.js?v=3`, `tokens.css?v=1` —
+- Catalog publisher filter: the `#publisher-filter` select lists the distinct non-empty
+  `publisher` values from `meta.json` (sorted, enabled with ≥2 publishers), filters the
+  catalog (`?publisher=`, URL state + history/scroll restore), clears on "Clear filters" and
+  hides the shelves while active; unknown values in the URL fall back to all publishers. The
+  detail page "By <publisher>" line links into `/?publisher=<publisher>`.
+- Asset versions: `portal.css?v=8`, `portal.js?v=8`, `config.js?v=3`, `tokens.css?v=1` —
   bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`, and
   bump `VERSION` in `web/sw.js` (its precache list names the versioned assets).
 - **Sprint 149:** store presentation fields from `GET /api/v1/marketplace/store`
@@ -133,7 +138,9 @@ Transitions gated on reduced motion), `tests/a11y.spec.js` (axe, 0 serious/criti
 catalog, signed-out front, detail and 404) and `tests/visual.spec.js` with baselines in
 `tests/visual.spec.js-snapshots/`, plus `tests/storefront.spec.js` (Sprint 149: shelves,
 store theming valid/hostile) and `tests/offline.spec.js` (SW-allowed offline shell +
-catalog, cache purge, preview mode without registration). `playwright.config.js` sets
+catalog, cache purge, preview mode without registration) and `tests/publisher.spec.js`
+(publisher filter options/filtering/URL round-trip, unknown-value fallback, detail-page
+publisher link into the filtered catalog). `playwright.config.js` sets
 `serviceWorkers: "block"` for every suite except the offline spec and runs `serve.py`
 (fixture APIs + static `web/`, including `/sw.js`).
 
@@ -149,12 +156,11 @@ CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePat
   npx lhci autorun --config=lighthouserc.desktop.json  # desktop
 ```
 
-The Playwright config serves `web/` with `python3 -m http.server 8142 --directory ../web` and
-the specs route `/auth/session`, `/api/v1/marketplace/store`, the catalog, `meta.json` and
-`/api/v1/marketplace/apps/*` (all external hosts are aborted); `support.js` exposes
-`installRoutes`/`openCatalog`. `serve.py` is the fixture server used by Lighthouse (and manual
-previews): it serves `web/` plus the fixture endpoints same-origin. `PORT` overrides 8142
-locally. Refresh baselines only with evidence: `npx playwright test tests/visual.spec.js
+The Playwright config serves `web/` with `python3 serve.py` (the fixture server used by
+Lighthouse and manual previews: it serves `web/` plus the fixture endpoints same-origin) and
+the specs route `/auth/session`, `/api/v1/marketplace/store`, the catalog, `meta.json`,
+`featured.json` and `/api/v1/marketplace/apps/*` (all external hosts are aborted);
+`support.js` exposes `installRoutes`/`openCatalog`. `PORT` overrides 8142 locally. Refresh baselines only with evidence: `npx playwright test tests/visual.spec.js
 --update-snapshots`.
 
 Lighthouse budgets (S146, `lighthouserc.json` mobile + `lighthouserc.desktop.json` desktop):
