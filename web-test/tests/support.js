@@ -19,6 +19,7 @@ function newState(overrides) {
     {
       authenticated: true,
       roles: ["player", "publisher"],
+      earlyBird: false,
       offline: false,
       catalogRequests: [],
     },
@@ -46,6 +47,7 @@ async function installRoutes(page, state) {
           email: "player@example.test",
           username: "player",
           roles: state.roles,
+          early_bird: state.earlyBird === true,
         }
       : { enabled: true, authenticated: false };
     await route.fulfill({

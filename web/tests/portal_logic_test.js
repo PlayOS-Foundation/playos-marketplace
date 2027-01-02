@@ -273,6 +273,16 @@ check("publisher role check and page size constants", function () {
   assert.strictEqual(portal.isPublisherRole(["admin"]), true);
   assert.strictEqual(portal.isPublisherRole(["player"]), false);
   assert.strictEqual(portal.isPublisherRole(undefined), false);
+
+check("isEarlybirdSession parks earlybird accounts and lets admin/publisher through", function () {
+  assert.strictEqual(portal.isEarlybirdSession(null), false);
+  assert.strictEqual(portal.isEarlybirdSession({ authenticated: false, roles: ["earlybird"] }), false);
+  assert.strictEqual(portal.isEarlybirdSession({ authenticated: true, roles: ["player", "earlybird"] }), true);
+  assert.strictEqual(portal.isEarlybirdSession({ authenticated: true, early_bird: true, roles: [] }), true);
+  assert.strictEqual(portal.isEarlybirdSession({ authenticated: true, roles: ["player", "earlybird", "admin"] }), false);
+  assert.strictEqual(portal.isEarlybirdSession({ authenticated: true, roles: ["player", "earlybird", "publisher"] }), false);
+  assert.strictEqual(portal.isEarlybirdSession({ authenticated: true, roles: ["player"] }), false);
+});
   assert.strictEqual(portal.PAGE_SIZE, 24);
   assert.deepStrictEqual(portal.SORTS, ["name", "size", "updated"]);
 });

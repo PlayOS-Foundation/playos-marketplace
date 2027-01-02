@@ -181,6 +181,21 @@ test("player role does not see the Publisher console link", async ({ page }) => 
   expect(menuText).toContain("Log out");
 });
 
+test("early bird session is redirected to the PlayOSUniverse welcome page", async ({ page }) => {
+  const state = newState({ roles: ["player", "earlybird"], earlyBird: true });
+  await installRoutes(page, state);
+  await page.route("https://auth.playos.dev/welcome", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<h1>PlayOSUniverse welcome</h1>",
+    })
+  );
+  await page.goto(`${BASE}/?catalog=fixture-catalog.json`, { waitUntil: "domcontentloaded" });
+  await page.waitForURL("https://auth.playos.dev/welcome");
+  await expect(page.locator("h1")).toHaveText("PlayOSUniverse welcome");
+});
+
 test("signed-out visitors get the front page and can browse as a guest", async ({ page }) => {
   const state = newState({ authenticated: false });
   await installRoutes(page, state);

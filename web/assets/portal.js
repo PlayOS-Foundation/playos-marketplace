@@ -112,6 +112,16 @@
     return roles.indexOf("publisher") !== -1 || roles.indexOf("admin") !== -1;
   }
 
+  /* Sprint 176: Early Bird accounts (role "earlybird" without admin/publisher)
+   * are parked on the PlayOSUniverse welcome page and never see the store. */
+  function isEarlybirdSession(session) {
+    if (!session || !session.authenticated) return false;
+    if (session.early_bird === true) return true;
+    var roles = Array.isArray(session.roles) ? session.roles : [];
+    return roles.indexOf("earlybird") !== -1 &&
+      roles.indexOf("admin") === -1 && roles.indexOf("publisher") === -1;
+  }
+
   function formatSize(bytes) {
     var n = Number(bytes);
     if (!isFinite(n) || n <= 0) return "";
@@ -969,6 +979,10 @@
       if (!response.ok) throw new Error("session unavailable");
       return response.json();
     }).then(function (data) {
+      if (isEarlybirdSession(data)) {
+        window.location.replace(authOrigin() + "/welcome");
+        return { session: data, ok: true };
+      }
       renderAuthArea(data);
       return { session: data, ok: true };
     }).catch(function () {
@@ -2186,6 +2200,7 @@
     cacheKey: cacheKey,
     fnv1a: fnv1a,
     isPublisherRole: isPublisherRole,
+    isEarlybirdSession: isEarlybirdSession,
     formatSize: formatSize,
     parseMetaDoc: parseMetaDoc,
     parseAppDetail: parseAppDetail,
