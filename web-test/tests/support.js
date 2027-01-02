@@ -7,6 +7,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const APP_HTML = fs.readFileSync(path.resolve(__dirname, "../../web/app.html"), "utf8");
 const CATALOG_FIXTURE = fs.readFileSync(path.resolve(__dirname, "../fixtures/catalog.json"), "utf8");
 const META_FIXTURE = fs.readFileSync(path.resolve(__dirname, "../fixtures/meta.json"), "utf8");
+const FEATURED_FIXTURE = fs.readFileSync(path.resolve(__dirname, "../fixtures/featured.json"), "utf8");
 const APP_DETAIL_FIXTURE = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "../fixtures/app-detail.json"), "utf8")
 );
@@ -58,10 +59,8 @@ async function installRoutes(page, state) {
   });
 
   await page.route("**/api/v1/marketplace/store", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
+    const store = Object.assign(
+      {
         ok: true,
         store_id: "official",
         name: "Test Store",
@@ -70,7 +69,25 @@ async function installRoutes(page, state) {
         catalog_url: BASE + "/api/v1/marketplace/catalog.json",
         api_base: BASE + "/api/v1/marketplace",
         status: "ok",
-      }),
+      },
+      state.store || {}
+    );
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(store),
+    });
+  });
+
+  // Sprint 149: admin-curated featured list.
+  await page.route("**/api/v1/marketplace/featured.json", async (route) => {
+    if (state.featuredStatus && state.featuredStatus !== 200) {
+      return route.fulfill({ status: state.featuredStatus, contentType: "application/json", body: "{}" });
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: state.featured || FEATURED_FIXTURE,
     });
   });
 

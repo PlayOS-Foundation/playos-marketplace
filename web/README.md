@@ -101,8 +101,22 @@ front page.
 - Catalog: category chips (`?category=`) and "Recently updated" sort (`?sort=updated`) from
   `meta.json`; hidden/disabled when metadata is unavailable. View Transitions are
   progressive (`startViewTransition` / `@view-transition`) and disabled under reduced motion.
-- Asset versions: `portal.css?v=7`, `portal.js?v=6`, `config.js?v=3`, `tokens.css?v=1` —
-  bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`.
+- Asset versions: `portal.css?v=8`, `portal.js?v=7`, `config.js?v=3`, `tokens.css?v=1` —
+  bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`, and
+  bump `VERSION` in `web/sw.js` (its precache list names the versioned assets).
+- **Sprint 149:** store presentation fields from `GET /api/v1/marketplace/store`
+  (`description`, `homepage`, `accent`, `logo_url`, validated and applied by
+  `applyStoreInfo` — accent via `--accent`, description/homepage/logo into
+  `#store-description`/`#store-homepage`/`#store-logo`); the `#shelves` container renders
+  the **Featured** shelf (`featured.json`, with blurbs) and **New** shelf (top 6 by
+  `meta.json` `updated_at`, tie-break app id) joined with the signed catalog, hidden while
+  filters/search are active; the catalog is fetched together with `meta.json` and
+  `featured.json` before first paint (no CLS). `web/sw.js` is a conservative service worker
+  (navigations network-first with cached shell fallback; `/assets/*` cache-first; catalog,
+  meta, featured, store and app-detail GETs stale-while-revalidate; never admin/auth/
+  mutations/previews/redirects; versioned caches purged on activate; registered from
+  `portal.js` after `window.load` on secure origins only). The portal does not display
+  download counts; the publisher console does.
 
 ## Browser tests (Sprint 144, extended by Sprint 146)
 
@@ -117,14 +131,18 @@ conflicting metadata, screenshots lightbox with keyboard/Escape and focus restor
 rows, category chips + Recently updated sort with URL state, metadata-less fallback, View
 Transitions gated on reduced motion), `tests/a11y.spec.js` (axe, 0 serious/critical on
 catalog, signed-out front, detail and 404) and `tests/visual.spec.js` with baselines in
-`tests/visual.spec.js-snapshots/`.
+`tests/visual.spec.js-snapshots/`, plus `tests/storefront.spec.js` (Sprint 149: shelves,
+store theming valid/hostile) and `tests/offline.spec.js` (SW-allowed offline shell +
+catalog, cache purge, preview mode without registration). `playwright.config.js` sets
+`serviceWorkers: "block"` for every suite except the offline spec and runs `serve.py`
+(fixture APIs + static `web/`, including `/sw.js`).
 
 ```sh
 cd web-test
 npm ci
 npx playwright install chromium
 npx playwright test
-python3 serve.py 8142 &          # fixture server for Lighthouse (web/ + fixtures/*.json)
+python3 serve.py 8142 &          # fixture server for Playwright + Lighthouse (web/ + fixtures/*.json)
 CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \
   npx lhci autorun --config=lighthouserc.json          # mobile
 CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \

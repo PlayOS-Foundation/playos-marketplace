@@ -18,9 +18,9 @@
   <link rel="preload" href="/assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/SpaceGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/tokens.css?v=1">
-  <link rel="stylesheet" href="/assets/portal.css?v=7">
+  <link rel="stylesheet" href="/assets/portal.css?v=8">
   <script defer src="/assets/config.js?v=3"></script>
-  <script defer src="/assets/portal.js?v=6"></script>
+  <script defer src="/assets/portal.js?v=7"></script>
 </head>
 <body data-page="catalog">
 
@@ -117,6 +117,8 @@
 
         <div class="chip-row" id="category-chips" role="group" aria-label="Filter by category" hidden></div>
 
+        <div class="shelves" id="shelves" hidden></div>
+
         <p class="catalog-notice" id="catalog-notice" role="status" hidden></p>
 
         <div id="catalog-list">
@@ -162,7 +164,8 @@
             <span class="brand-name">PlayOS</span>
             <span class="brand-sub">Store</span>
           </a>
-          <p>The official PlayOS Store — games packaged as signed .gpk bundles for your handheld. Served by <span id="store-name-footer">PlayOS Store</span>.</p>
+          <img id="store-logo" class="store-logo" alt="" hidden>
+          <p>The official PlayOS Store — games packaged as signed .gpk bundles for your handheld. Served by <span id="store-name-footer">PlayOS Store</span>. <span id="store-description" data-store-description hidden></span> <a id="store-homepage" rel="noopener" hidden>Store homepage</a></p>
         </div>
         <div class="footer-col">
           <h4>Store</h4>

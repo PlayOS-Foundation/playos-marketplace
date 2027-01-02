@@ -23,7 +23,7 @@ func TestPortalServesCatalogShellAndAssets(t *testing.T) {
 		t.Fatalf("GET / cache-control=%q", cc)
 	}
 	html := string(body)
-	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=6", "Content-Security-Policy", "auth-area"} {
+	for _, want := range []string{"PlayOS Store", `data-page="catalog"`, "/assets/portal.js?v=7", "Content-Security-Policy", "auth-area"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)
 		}
@@ -115,8 +115,8 @@ func TestPortalAppDetailAndNotFound(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Fatalf("app page content-type=%q", ct)
 	}
-	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=6`) ||
-		!strings.Contains(string(body), `/assets/portal.css?v=7`) {
+	if !strings.Contains(string(body), `data-page="app"`) || !strings.Contains(string(body), `/assets/portal.js?v=7`) ||
+		!strings.Contains(string(body), `/assets/portal.css?v=8`) {
 		t.Fatalf("app page is not the portal shell")
 	}
 	// Trailing slash resolves the same app.
@@ -238,8 +238,12 @@ func TestPortalCSPAndShellMarkers(t *testing.T) {
 		`id="store-verify"`,
 		`id="store-name-footer"`,
 		`id="catalog-notice"`,
-		"/assets/portal.js?v=6",
-		"/assets/portal.css?v=7",
+		`id="shelves"`,
+		`id="store-logo"`,
+		`id="store-description"`,
+		`id="store-homepage"`,
+		"/assets/portal.js?v=7",
+		"/assets/portal.css?v=8",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html missing %q", want)

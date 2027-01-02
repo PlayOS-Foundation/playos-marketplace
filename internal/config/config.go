@@ -30,6 +30,10 @@ type Config struct {
 	PublicBaseURL       string
 	StoreID             string
 	StoreName           string
+	StoreDescription    string
+	StoreHomepage       string
+	StoreAccent         string
+	StoreLogoURL        string
 	StoreKey            ed25519.PrivateKey
 	StorePublicKey      ed25519.PublicKey
 	StoreKeyFingerprint string
@@ -64,6 +68,10 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		PublicBaseURL:         strings.TrimRight(get("PLAYOS_MARKETPLACE_PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
 		StoreID:               get("PLAYOS_MARKETPLACE_STORE_ID", "official"),
 		StoreName:             get("PLAYOS_MARKETPLACE_STORE_NAME", "PlayOS Store"),
+		StoreDescription:      get("PLAYOS_MARKETPLACE_STORE_DESCRIPTION", ""),
+		StoreHomepage:         get("PLAYOS_MARKETPLACE_STORE_HOMEPAGE", ""),
+		StoreAccent:           get("PLAYOS_MARKETPLACE_STORE_ACCENT", ""),
+		StoreLogoURL:          get("PLAYOS_MARKETPLACE_STORE_LOGO_URL", ""),
 		Issuer:                strings.TrimRight(get("PLAYOS_MARKETPLACE_ISSUER", "https://auth.playos.dev/realms/playos"), "/"),
 		JWKSURL:               get("PLAYOS_MARKETPLACE_JWKS_URL", "http://keycloak:8080/realms/playos/protocol/openid-connect/certs"),
 		Clients:               splitCSV(get("PLAYOS_MARKETPLACE_CLIENTS", "playos-web,playos-publisher,playos-cli")),
@@ -85,6 +93,9 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 	}
 	if !storeIDRe.MatchString(cfg.StoreID) || strings.Contains(cfg.StoreID, "..") {
 		return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_STORE_ID %q", cfg.StoreID)
+	}
+	if err := validateStorePresentation(&cfg); err != nil {
+		return Config{}, err
 	}
 	if len(cfg.Clients) == 0 {
 		return Config{}, errors.New("PLAYOS_MARKETPLACE_CLIENTS must list at least one client")
@@ -152,6 +163,56 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+var (
+	storeAccentRe   = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	storeLogoSiteRe = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+)
+
+// validateStorePresentation checks the optional storefront presentation fields
+// (Sprint 149): accent is a hex colour, homepage an https URL, and the logo may
+// be a same-origin path or an https URL on the store's own public host.
+func validateStorePresentation(cfg *Config) error {
+	if cfg.StoreDescription != "" {
+		if len(cfg.StoreDescription) > 300 {
+			return fmt.Errorf("PLAYOS_MARKETPLACE_STORE_DESCRIPTION is too long")
+		}
+		for _, r := range cfg.StoreDescription {
+			if r < 0x20 || r == 0x7f {
+				return fmt.Errorf("invalid PLAYOS_MARKETPLACE_STORE_DESCRIPTION")
+			}
+		}
+	}
+	if cfg.StoreHomepage != "" {
+		if err := validateURL(cfg.StoreHomepage, "PLAYOS_MARKETPLACE_STORE_HOMEPAGE"); err != nil {
+			return err
+		}
+		u, err := url.Parse(cfg.StoreHomepage)
+		if err != nil || u.Scheme != "https" || u.User != nil {
+			return fmt.Errorf("PLAYOS_MARKETPLACE_STORE_HOMEPAGE must be an https URL")
+		}
+	}
+	if cfg.StoreAccent != "" && !storeAccentRe.MatchString(cfg.StoreAccent) {
+		return fmt.Errorf("PLAYOS_MARKETPLACE_STORE_ACCENT must be a #rrggbb colour")
+	}
+	if cfg.StoreLogoURL != "" {
+		if strings.HasPrefix(cfg.StoreLogoURL, "/") {
+			if strings.Contains(cfg.StoreLogoURL, "..") || !storeLogoSiteRe.MatchString(cfg.StoreLogoURL) {
+				return fmt.Errorf("invalid PLAYOS_MARKETPLACE_STORE_LOGO_URL %q", cfg.StoreLogoURL)
+			}
+		} else {
+			if err := validateURL(cfg.StoreLogoURL, "PLAYOS_MARKETPLACE_STORE_LOGO_URL"); err != nil {
+				return err
+			}
+			u, err := url.Parse(cfg.StoreLogoURL)
+			base, berr := url.Parse(cfg.PublicBaseURL)
+			if err != nil || berr != nil || u.Scheme != "https" || u.User != nil || u.Host != base.Host {
+				return fmt.Errorf("PLAYOS_MARKETPLACE_STORE_LOGO_URL must be a same-origin path or an https URL on %s", base.Host)
+			}
+		}
+	}
+	return nil
 }
 
 func splitCSV(v string) []string {

@@ -90,3 +90,39 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestMemoryFeaturedAndDownloads(t *testing.T) {
+	ctx := context.Background()
+	repo := NewMemoryRepository()
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	if got, err := repo.ListFeatured(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("initial featured=%v err=%v", got, err)
+	}
+	saved, err := repo.ReplaceFeatured(ctx, []FeaturedEntry{
+		{AppID: "com.example.b", Blurb: "second"},
+		{AppID: "com.example.a"},
+	}, "admin-1", "Admin", now)
+	if err != nil || len(saved) != 2 || saved[0].Position != 0 || saved[1].Position != 1 || saved[1].Blurb != "" {
+		t.Fatalf("replace featured=%+v err=%v", saved, err)
+	}
+	if _, err := repo.ReplaceFeatured(ctx, []FeaturedEntry{
+		{AppID: "com.example.b", Blurb: "second"},
+		{AppID: "com.example.a"},
+	}, "admin-1", "Admin", now.Add(time.Hour)); err != nil {
+		t.Fatalf("no-op replace: %v", err)
+	}
+	events, err := repo.ListAudit(ctx, AuditQuery{Kind: AuditFeaturedUpdate, Limit: 10})
+	if err != nil || len(events) != 1 || events[0].Detail != "com.example.b,com.example.a" {
+		t.Fatalf("featured audit=%+v err=%v", events, err)
+	}
+	if err := repo.IncrementDownload(ctx, "com.example.a", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := repo.DownloadCount(ctx, "com.example.a", "1.0.0"); n != 1 {
+		t.Fatalf("download count=%d want 1", n)
+	}
+	counts, err := repo.DownloadCounts(ctx)
+	if err != nil || counts[DownloadKey{AppID: "com.example.a", Version: "1.0.0"}] != 1 || len(counts) != 1 {
+		t.Fatalf("download counts=%v err=%v", counts, err)
+	}
+}

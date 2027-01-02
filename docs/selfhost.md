@@ -37,6 +37,10 @@ runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`
 | `PLAYOS_MARKETPLACE_PUBLIC_BASE_URL` | `http://localhost:8080` | Public HTTPS/HTTP base used to build catalog `url`/`icon_url` (e.g. `https://store.playos.dev`) |
 | `PLAYOS_MARKETPLACE_STORE_ID` | `official` | Catalog `store_id` |
 | `PLAYOS_MARKETPLACE_STORE_NAME` | `PlayOS Store` | Store display name |
+| `PLAYOS_MARKETPLACE_STORE_DESCRIPTION` | empty | Optional store description (≤ 300 chars; `/store` + portal footer, S149) |
+| `PLAYOS_MARKETPLACE_STORE_HOMEPAGE` | empty | Optional https store homepage (validated; `/store` + portal link, S149) |
+| `PLAYOS_MARKETPLACE_STORE_ACCENT` | empty | Optional store accent `#rrggbb` (validated; portal `--accent`, S149) |
+| `PLAYOS_MARKETPLACE_STORE_LOGO_URL` | empty | Optional logo: same-origin path or https URL on the store's own public host (CSP allowlist, S149) |
 | `PLAYOS_MARKETPLACE_STORE_KEY` / `_FILE` | required | Store Ed25519 signing seed (hex/base64/raw; file 0600) |
 | `PLAYOS_MARKETPLACE_ALLOWED_PUBKEYS` | S93 dev key | Allowed `.gpk` signer public key(s), comma-separated |
 | `PLAYOS_MARKETPLACE_ISSUER` | `https://auth.playos.dev/realms/playos` | Expected JWT `iss` |

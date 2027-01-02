@@ -11,7 +11,7 @@ test("first page renders 24 of 30 apps with Load more, notice and store identity
   await installRoutes(page, state);
   await openCatalog(page, state);
 
-  await expect(page.locator(".app-card")).toHaveCount(24);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(24);
   await expect(page.locator("#result-count")).toHaveText("30 apps");
   await expect(page.locator("#load-more")).toContainText("6 left");
   await expect(page.locator("#load-more")).toBeVisible();
@@ -27,7 +27,7 @@ test("first page renders 24 of 30 apps with Load more, notice and store identity
   await expect(page.locator("#result-count")).toHaveAttribute("aria-live", "polite");
 
   await page.click("#load-more");
-  await expect(page.locator(".app-card")).toHaveCount(30);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(30);
   await expect(page.locator("#load-more")).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -38,7 +38,7 @@ test("search filters instantly and writes ?q= into the URL", async ({ page }) =>
   await openCatalog(page, state);
 
   await page.fill("#search-input", "alpha");
-  await expect(page.locator(".app-card")).toHaveCount(1);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(1);
   expect(page.url()).toMatch(/[?&]q=alpha/);
   await expect(page.locator("#result-count")).toHaveText("1 of 30 apps");
 });
@@ -49,33 +49,33 @@ test("type filter, size sort and URL state round-trip through a reload", async (
   await openCatalog(page, state);
 
   await page.selectOption("#type-filter", "theme");
-  await expect(page.locator(".app-card")).toHaveCount(5);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(5);
   expect(page.url()).toMatch(/[?&]type=theme/);
   expect(page.url()).toMatch(/[?&]catalog=fixture-catalog\.json/);
 
   await page.selectOption("#sort-select", "size");
-  await expect(page.locator(".app-name").first()).toHaveText("App 05");
+  await expect(page.locator("#catalog-list .app-name").first()).toHaveText("App 05");
   expect(page.url()).toMatch(/[?&]sort=size/);
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(".app-card");
   await expect(page.locator("#type-filter")).toHaveValue("theme");
   await expect(page.locator("#sort-select")).toHaveValue("size");
-  await expect(page.locator(".app-card")).toHaveCount(5);
-  await expect(page.locator(".app-name").first()).toHaveText("App 05");
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(5);
+  await expect(page.locator("#catalog-list .app-name").first()).toHaveText("App 05");
 });
 
 test("back/forward restores catalog controls via popstate", async ({ page }) => {
   const state = newState();
   await installRoutes(page, state);
   await openCatalog(page, state, "&type=theme&sort=size");
-  await expect(page.locator(".app-name").first()).toHaveText("App 05");
+  await expect(page.locator("#catalog-list .app-name").first()).toHaveText("App 05");
 
   await page.selectOption("#sort-select", "name");
   await expect(page.locator("#sort-select")).toHaveValue("name");
   await page.goBack();
   await expect(page.locator("#sort-select")).toHaveValue("size");
-  await expect(page.locator(".app-name").first()).toHaveText("App 05");
+  await expect(page.locator("#catalog-list .app-name").first()).toHaveText("App 05");
   await page.goForward();
   await expect(page.locator("#sort-select")).toHaveValue("name");
 });
@@ -89,14 +89,14 @@ test("card → detail uses the sessionStorage handoff with no second catalog req
 
   await page.selectOption("#type-filter", "");
   await page.selectOption("#sort-select", "name");
-  await expect(page.locator(".app-card")).toHaveCount(24);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(24);
 
   await page.evaluate(() => window.scrollTo(0, 400));
   await page.waitForTimeout(100);
   const requestsBefore = state.catalogRequests.length;
-  const targetName = await page.locator(".app-name").nth(6).textContent();
+  const targetName = await page.locator("#catalog-list .app-name").nth(6).textContent();
   await page.evaluate(() => {
-    document.querySelectorAll(".app-card")[6].click();
+    document.querySelectorAll("#catalog-list .app-card")[6].click();
   });
   await page.waitForURL(/app\.html\?id=/);
   await page.waitForSelector(".detail-title");
@@ -128,7 +128,7 @@ test("offline reload shows the cached catalog with the offline banner", async ({
   await page.waitForSelector(".app-card");
   await page.waitForFunction(() => !document.getElementById("offline-banner").hidden);
   await expect(page.locator("#offline-banner")).toContainText("Offline");
-  expect(await page.locator(".app-card").count()).toBeGreaterThanOrEqual(24);
+  expect(await page.locator("#catalog-list .app-card").count()).toBeGreaterThanOrEqual(24);
 
   state.offline = false;
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -144,8 +144,8 @@ test("no-match state offers Clear filters and resets the catalog", async ({ page
   await page.fill("#search-input", "zzzz-no-match");
   await expect(page.locator(".state h2")).toHaveText("No matches");
   await page.click(".state-actions .btn-primary");
-  await expect(page.locator(".app-card").first()).toBeVisible();
-  expect(await page.locator(".app-card").count()).toBeGreaterThanOrEqual(24);
+  await expect(page.locator("#catalog-list .app-card").first()).toBeVisible();
+  expect(await page.locator("#catalog-list .app-card").count()).toBeGreaterThanOrEqual(24);
   await expect(page.locator("#search-input")).toHaveValue("");
 });
 
@@ -216,10 +216,10 @@ test("no page errors or console errors during a full catalog flow", async ({ pag
   await installRoutes(page, state);
   await openCatalog(page, state);
   await page.fill("#search-input", "alpha");
-  await expect(page.locator(".app-card")).toHaveCount(1);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(1);
   await page.fill("#search-input", "");
   await page.click("#load-more");
-  await expect(page.locator(".app-card")).toHaveCount(30);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(30);
   await page.waitForTimeout(150);
   expect(errors).toEqual([]);
 });

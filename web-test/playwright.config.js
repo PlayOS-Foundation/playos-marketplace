@@ -14,9 +14,12 @@ module.exports = defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: "retain-on-failure",
+    // Sprint 149: existing suites never touch the service worker; the offline
+    // spec overrides this with serviceWorkers: "allow".
+    serviceWorkers: "block",
   },
   webServer: {
-    command: `python3 -m http.server ${PORT} --bind 127.0.0.1 --directory ../web`,
+    command: `python3 serve.py ${PORT}`,
     url: `${BASE_URL}/`,
     reuseExistingServer: !process.env.CI,
     timeout: 20000,

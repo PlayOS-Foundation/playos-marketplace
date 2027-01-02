@@ -11,6 +11,7 @@ or marketplaced instance:
   /api/v1/marketplace/store      -> fixture store identity
   /api/v1/marketplace/catalog.json -> fixtures/catalog.json (ETag "cat-v1")
   /api/v1/marketplace/meta.json  -> fixtures/meta.json
+  /api/v1/marketplace/featured.json -> fixtures/featured.json
   /api/v1/marketplace/apps/<id>  -> fixtures/app-detail.json (app00) or a minimal view
   /auth/session                  -> signed-in fixture session
 
@@ -43,7 +44,8 @@ def load_fixtures():
     catalog = json.loads((FIXTURES / "catalog.json").read_text())
     meta = json.loads((FIXTURES / "meta.json").read_text())
     detail = json.loads((FIXTURES / "app-detail.json").read_text())
-    return catalog, meta, detail
+    featured = json.loads((FIXTURES / "featured.json").read_text())
+    return catalog, meta, detail, featured
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         port = self.server.server_address[1]
         base = "http://127.0.0.1:%d" % port
-        catalog, meta, detail = load_fixtures()
+        catalog, meta, detail, featured = load_fixtures()
 
         if path == "/api/v1/marketplace/store":
             self.send_json(200, {
@@ -94,6 +96,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/marketplace/meta.json":
             self.send_bytes(200, json.dumps(meta).encode("utf-8"), "application/json", {"Cache-Control": "no-cache"})
+            return
+        if path == "/api/v1/marketplace/featured.json":
+            self.send_bytes(200, json.dumps(featured).encode("utf-8"), "application/json", {"Cache-Control": "no-cache"})
             return
         if path.startswith("/api/v1/marketplace/apps/"):
             app_id = path[len("/api/v1/marketplace/apps/"):].strip("/")

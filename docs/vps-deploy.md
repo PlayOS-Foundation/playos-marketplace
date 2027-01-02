@@ -125,7 +125,12 @@ Required env (set on VPS in `.env`, placeholders in `.env.example`):
 `PLAYOS_MARKETPLACE_CLIENTS` (default `playos-web,playos-publisher,playos-cli`),
 `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` (1 GiB),
 `PLAYOS_MARKETPLACE_ARCHITECTURES` (`x86_64`; PlayOS targets x86_64 even though the
-VPS is arm64), `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` (default `3`). Keycloak is already applied — do not run `apply-realm.sh` or recreate
+VPS is arm64), `PLAYOS_MARKETPLACE_DELTA_MAX_BASES` (default `3`), and the optional
+Sprint 149 store presentation fields `PLAYOS_MARKETPLACE_STORE_DESCRIPTION`,
+`PLAYOS_MARKETPLACE_STORE_HOMEPAGE`, `PLAYOS_MARKETPLACE_STORE_ACCENT` (`#rrggbb`) and
+`PLAYOS_MARKETPLACE_STORE_LOGO_URL` (same-origin path or `https://store.playos.dev/…`;
+all validated at startup, omitted from `/store` when unset). The store site block also
+routes `/sw.js` (portal service worker, S149) and `/robots.txt`/`/sitemap.xml` (S146). Keycloak is already applied — do not run `apply-realm.sh` or recreate
 `playos-publisher`; verify `./scripts/apply-secrets.sh` idempotently if needed and keep
 `./scripts/check-drift.sh` clean.
 

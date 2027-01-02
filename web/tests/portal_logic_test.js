@@ -213,4 +213,69 @@ check("fnv1a and formatSize helpers behave", function () {
   assert.strictEqual(portal.formatSize(5 * 1024 * 1024), "5.00 MB");
 });
 
+check("parseFeaturedDoc validates ids, dedupes and caps the list", function () {
+  assert.deepStrictEqual(portal.parseFeaturedDoc(null), []);
+  assert.deepStrictEqual(portal.parseFeaturedDoc({ ok: true, items: "x" }), []);
+  var parsed = portal.parseFeaturedDoc({
+    ok: true,
+    items: [
+      { app_id: "com.example.a", blurb: "  pick  " },
+      { app_id: "../bad", blurb: "x" },
+      { app_id: "com.example.a", blurb: "dup" },
+      { app_id: "com.example.b" },
+    ],
+  });
+  assert.strictEqual(parsed.length, 2);
+  assert.strictEqual(parsed[0].app_id, "com.example.a");
+  assert.strictEqual(parsed[0].blurb, "pick");
+  assert.strictEqual(parsed[1].blurb, "");
+  var many = [];
+  for (var i = 0; i < 30; i++) many.push({ app_id: "com.example.app" + i });
+  assert.strictEqual(portal.parseFeaturedDoc({ items: many }).length, 20);
+});
+
+check("shelfNewItems orders by meta updated_at desc with app_id tie-break", function () {
+  var items = [
+    { app_id: "com.example.a" }, { app_id: "com.example.b" }, { app_id: "com.example.c" },
+  ];
+  var meta = {
+    "com.example.a": { updated_at: "2027-01-01T00:00:00Z" },
+    "com.example.b": { updated_at: "2027-01-03T00:00:00Z" },
+    "com.example.c": { updated_at: "2027-01-01T00:00:00Z" },
+  };
+  var fresh = portal.shelfNewItems(items, meta, 6);
+  assert.deepStrictEqual(fresh.map(function (i) { return i.app_id; }), ["com.example.b", "com.example.a", "com.example.c"]);
+  assert.deepStrictEqual(portal.shelfNewItems(items, null, 6), []);
+  assert.strictEqual(portal.shelfNewItems(items, meta, 2).length, 2);
+});
+
+check("store presentation helpers validate accent, description, homepage and logo", function () {
+  assert.strictEqual(portal.storeAccent("#22ccff"), "#22ccff");
+  assert.strictEqual(portal.storeAccent("#12345"), "");
+  assert.strictEqual(portal.storeAccent("blue"), "");
+  assert.strictEqual(portal.storeDescription("  Community store  "), "Community store");
+  assert.strictEqual(portal.storeDescription("bad\u0001text"), "");
+  assert.strictEqual(portal.storeDescription("x".repeat(301)), "");
+  assert.strictEqual(portal.storeHomepage("https://store.playos.dev/"), "https://store.playos.dev/");
+  assert.strictEqual(portal.storeHomepage("javascript:alert(1)"), "");
+  assert.strictEqual(portal.storeHomepage("http://store.playos.dev/"), "");
+  assert.strictEqual(portal.storeLogoUrl("/assets/logo.svg", "store.playos.dev"), "/assets/logo.svg");
+  assert.strictEqual(portal.storeLogoUrl("/../secret.svg", "store.playos.dev"), null);
+  assert.strictEqual(portal.storeLogoUrl("https://store.playos.dev/logo.png", "store.playos.dev"), "https://store.playos.dev/logo.png");
+  assert.strictEqual(portal.storeLogoUrl("https://evil.example/logo.png", "store.playos.dev"), null);
+  var info = portal.parseStoreInfo({
+    store_id: "official", name: "Test Store", public_key_fingerprint: "fp",
+    description: "Desc", homepage: "https://store.playos.dev/", accent: "#22ccff",
+    logo_url: "/assets/logo.svg",
+  }, "store.playos.dev");
+  assert.strictEqual(info.name, "Test Store");
+  assert.strictEqual(info.description, "Desc");
+  assert.strictEqual(info.accent, "#22ccff");
+  assert.strictEqual(info.logo_url, "/assets/logo.svg");
+  var fallback = portal.parseStoreInfo({ accent: "nope", logo_url: "https://evil.example/x.png" }, "store.playos.dev");
+  assert.strictEqual(fallback.accent, "");
+  assert.strictEqual(fallback.logo_url, "");
+  assert.strictEqual(fallback.store_id, "official");
+});
+
 console.log("portal logic tests OK (" + assertions + " groups)");

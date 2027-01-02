@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,10 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	env["PLAYOS_MARKETPLACE_MAX_API_VERSION"] = "2"
 	env["PLAYOS_MARKETPLACE_ARCHITECTURES"] = "x86_64,aarch64"
 	env["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "https://auth.lvh.me:18443, http://localhost:*"
+	env["PLAYOS_MARKETPLACE_STORE_DESCRIPTION"] = "Community games"
+	env["PLAYOS_MARKETPLACE_STORE_HOMEPAGE"] = "https://store.playos.dev/"
+	env["PLAYOS_MARKETPLACE_STORE_ACCENT"] = "#22ccff"
+	env["PLAYOS_MARKETPLACE_STORE_LOGO_URL"] = "https://store.playos.dev/assets/logo.svg"
 	cfg, err = LoadFrom(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +55,14 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if len(cfg.PortalExtraConnectSrc) != 2 || cfg.PortalExtraConnectSrc[0] != "https://auth.lvh.me:18443" ||
 		cfg.PortalExtraConnectSrc[1] != "http://localhost:*" {
 		t.Fatalf("unexpected extra connect-src: %v", cfg.PortalExtraConnectSrc)
+	}
+	if cfg.StoreDescription != "Community games" || cfg.StoreHomepage != "https://store.playos.dev/" ||
+		cfg.StoreAccent != "#22ccff" || cfg.StoreLogoURL != "https://store.playos.dev/assets/logo.svg" {
+		t.Fatalf("unexpected store presentation: %+v", cfg)
+	}
+	env["PLAYOS_MARKETPLACE_STORE_LOGO_URL"] = "/assets/logo.svg"
+	if cfg, err = LoadFrom(func(k string) string { return env[k] }); err != nil || cfg.StoreLogoURL != "/assets/logo.svg" {
+		t.Fatalf("same-origin logo path rejected: %v %+v", err, cfg)
 	}
 }
 
@@ -76,6 +89,14 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		},
 		func(e map[string]string) { e["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "*" },
 		func(e map[string]string) { e["PLAYOS_MARKETPLACE_PORTAL_EXTRA_CONNECT_SRC"] = "https://x/path" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_ACCENT"] = "blue" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_ACCENT"] = "#12345" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_HOMEPAGE"] = "http://store.playos.dev/" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_LOGO_URL"] = "https://evil.example/logo.png" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_LOGO_URL"] = "/../secret.svg" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_LOGO_URL"] = "javascript:alert(1)" },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_DESCRIPTION"] = strings.Repeat("x", 301) },
+		func(e map[string]string) { e["PLAYOS_MARKETPLACE_STORE_DESCRIPTION"] = "bad\x01text" },
 	}
 	for i, mutate := range cases {
 		env := base()

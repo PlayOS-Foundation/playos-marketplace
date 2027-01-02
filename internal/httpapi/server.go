@@ -145,6 +145,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleMetaJSON(w, r)
+	case path == "/api/v1/marketplace/featured.json":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleFeaturedJSON(w, r)
 	case path == "/api/v1/marketplace/deltas.json":
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -172,6 +177,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleAuditList(w, r)
+	case path == "/api/v1/marketplace/admin/featured":
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			s.handleAdminFeaturedGet(w, r)
+		case http.MethodPut:
+			s.handleAdminFeaturedPut(w, r)
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
 	case path == "/api/v1/marketplace/packages":
 		switch r.Method {
 		case http.MethodPost:
@@ -217,6 +231,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.handleChannelsGet(w, r, parts[0], parts[1])
+			case "stats":
+				if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+					return
+				}
+				s.handlePackageStats(w, r, parts[0], parts[1])
 			default:
 				writeError(w, http.StatusNotFound, "not_found", "not found")
 			}
@@ -257,6 +276,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.servePortalPage(w, r, "index.html", http.StatusOK)
+	case path == "/sw.js":
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		s.handleServiceWorker(w, r)
 	case path == "/robots.txt":
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -463,7 +487,7 @@ func (s *Server) catalogURL() string {
 }
 
 func (s *Server) handleStore(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"ok":                     true,
 		"store_id":               s.cfg.StoreID,
 		"name":                   s.cfg.StoreName,
@@ -472,7 +496,21 @@ func (s *Server) handleStore(w http.ResponseWriter, _ *http.Request) {
 		"catalog_url":            s.catalogURL(),
 		"api_base":               s.cfg.PublicBaseURL + "/api/v1/marketplace",
 		"status":                 "ok",
-	})
+	}
+	// Sprint 149: additive presentation fields, present only when configured.
+	if s.cfg.StoreDescription != "" {
+		out["description"] = s.cfg.StoreDescription
+	}
+	if s.cfg.StoreHomepage != "" {
+		out["homepage"] = s.cfg.StoreHomepage
+	}
+	if s.cfg.StoreAccent != "" {
+		out["accent"] = s.cfg.StoreAccent
+	}
+	if s.cfg.StoreLogoURL != "" {
+		out["logo_url"] = s.cfg.StoreLogoURL
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
@@ -696,9 +734,15 @@ func (s *Server) handlePackagesList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
 		return
 	}
+	counts, err := s.repo.DownloadCounts(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
 	out := make([]map[string]any, 0, len(pkgs))
 	for i := range pkgs {
-		out = append(out, s.packageDTO(&pkgs[i]))
+		n := counts[market.DownloadKey{AppID: pkgs[i].AppID, Version: pkgs[i].Version}]
+		out = append(out, s.packageDTOWithDownloads(&pkgs[i], &n))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "packages": out})
 }
@@ -1048,6 +1092,8 @@ func (s *Server) handlePackageDetail(w http.ResponseWriter, r *http.Request, app
 		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
 		return
 	}
+	var owner auth.Identity
+	isOwner := false
 	if p.Status != market.StatusPublished || !p.HasChannel(market.ChannelProd) {
 		tok := bearer(r)
 		if tok == "" {
@@ -1063,8 +1109,19 @@ func (s *Server) handlePackageDetail(w http.ResponseWriter, r *http.Request, app
 			writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
 			return
 		}
+		owner, isOwner = id, true
+	} else if tok := bearer(r); tok != "" {
+		if id, aerr := s.auth.Authenticate(r.Context(), tok); aerr == nil && (id.Admin || id.Subject == p.PublisherID) {
+			owner, isOwner = id, true
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "package": s.packageDTO(p)})
+	var downloads *int64
+	if isOwner && (owner.Admin || owner.Subject == p.PublisherID) {
+		if n, derr := s.repo.DownloadCount(r.Context(), p.AppID, p.Version); derr == nil {
+			downloads = &n
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "package": s.packageDTOWithDownloads(p, downloads)})
 }
 
 func statusForGPK(code string) int {
@@ -1919,7 +1976,11 @@ func (s *Server) handleMetadataUpdate(w http.ResponseWriter, r *http.Request, ap
 		writeError(w, http.StatusInternalServerError, "internal", "cannot update metadata")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "package": s.packageDTO(updated)})
+	var downloads *int64
+	if n, derr := s.repo.DownloadCount(r.Context(), updated.AppID, updated.Version); derr == nil {
+		downloads = &n
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "package": s.packageDTOWithDownloads(updated, downloads)})
 }
 
 func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
@@ -1951,8 +2012,8 @@ func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
 	if kind != "" && kind != market.AuditChannelPublish && kind != market.AuditChannelUnpublish &&
-		kind != market.AuditMetadataUpdate && kind != market.AuditAppMetadataUpdate {
-		writeError(w, http.StatusBadRequest, "bad_request", "kind must be channel_publish, channel_unpublish, metadata_update or app_metadata_update")
+		kind != market.AuditMetadataUpdate && kind != market.AuditAppMetadataUpdate && kind != market.AuditFeaturedUpdate {
+		writeError(w, http.StatusBadRequest, "bad_request", "kind must be channel_publish, channel_unpublish, metadata_update, app_metadata_update or featured_update")
 		return
 	}
 	events, err := s.repo.ListAudit(r.Context(), market.AuditQuery{
@@ -1977,6 +2038,223 @@ func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "events": out})
+}
+
+/* ---------- Sprint 149: featured list, download stats, service worker ---------- */
+
+func (s *Server) featuredItemsView(entries []market.FeaturedEntry, published map[string]bool) []map[string]any {
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		if published != nil && !published[e.AppID] {
+			continue
+		}
+		m := map[string]any{"app_id": e.AppID}
+		if e.Blurb != "" {
+			m["blurb"] = e.Blurb
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (s *Server) featuredAdminView(entries []market.FeaturedEntry) []map[string]any {
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, map[string]any{
+			"app_id":     e.AppID,
+			"position":   e.Position,
+			"blurb":      e.Blurb,
+			"updated_at": e.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+// publishedAppSet returns the set of app ids with at least one published version.
+func (s *Server) publishedAppSet(ctx context.Context) (map[string]bool, error) {
+	pkgs, err := s.repo.List(ctx, "", true, market.StatusPublished)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]bool, len(pkgs))
+	for i := range pkgs {
+		set[pkgs[i].AppID] = true
+	}
+	return set, nil
+}
+
+func (s *Server) handleFeaturedJSON(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.repo.ListFeatured(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	published, err := s.publishedAppSet(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	doc := struct {
+		OK          bool             `json:"ok"`
+		GeneratedAt string           `json:"generated_at"`
+		Items       []map[string]any `json:"items"`
+	}{OK: true, GeneratedAt: catalog.Timestamp(s.now()), Items: s.featuredItemsView(entries, published)}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "featured generation failed")
+		return
+	}
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func (s *Server) handleAdminFeaturedGet(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	if !id.Admin {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "admin role required")
+		return
+	}
+	entries, err := s.repo.ListFeatured(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": s.featuredAdminView(entries)})
+}
+
+func (s *Server) handleAdminFeaturedPut(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	if !id.Admin {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "admin role required")
+		return
+	}
+	var body struct {
+		Items []struct {
+			AppID string `json:"app_id"`
+			Blurb string `json:"blurb"`
+		} `json:"items"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid featured body")
+		return
+	}
+	if len(body.Items) > 20 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "at most 20 featured apps")
+		return
+	}
+	published, err := s.publishedAppSet(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	seen := make(map[string]bool, len(body.Items))
+	entries := make([]market.FeaturedEntry, 0, len(body.Items))
+	for _, it := range body.Items {
+		appID := strings.TrimSpace(it.AppID)
+		if !safeID(appID) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid app_id")
+			return
+		}
+		if seen[appID] {
+			writeError(w, http.StatusBadRequest, "invalid_request", "duplicate app_id")
+			return
+		}
+		seen[appID] = true
+		if !published[appID] {
+			writeError(w, http.StatusBadRequest, "invalid_request", "app is not published: "+appID)
+			return
+		}
+		blurb, okb := normalizeShortText(it.Blurb, 200)
+		if !okb {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid blurb")
+			return
+		}
+		entries = append(entries, market.FeaturedEntry{AppID: appID, Blurb: blurb})
+	}
+	saved, err := s.repo.ReplaceFeatured(r.Context(), entries, id.Subject, id.Name, s.now().UTC())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot update featured list")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": s.featuredAdminView(saved)})
+}
+
+func (s *Server) handlePackageStats(w http.ResponseWriter, r *http.Request, appID, version string) {
+	if !safeID(appID) || !safeVersion(version) {
+		writeError(w, http.StatusNotFound, "not_found", "package not found")
+		return
+	}
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
+		return
+	}
+	p, err := s.repo.Get(r.Context(), appID, version)
+	if errors.Is(err, market.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "package not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	if !id.Admin && id.Subject != p.PublisherID {
+		writeError(w, http.StatusForbidden, "forbidden_publisher", "not the package owner")
+		return
+	}
+	count, err := s.repo.DownloadCount(r.Context(), appID, version)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "storage unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"app_id":    appID,
+		"version":   version,
+		"downloads": count,
+	})
+}
+
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	data, err := fs.ReadFile(webui.FS(), "sw.js")
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+func (s *Server) packageDTOWithDownloads(p *market.Package, downloads *int64) map[string]any {
+	m := s.packageDTO(p)
+	if downloads != nil {
+		m["downloads"] = *downloads
+	}
+	return m
 }
 
 func (s *Server) rebuildCatalogLocked(ctx context.Context) error {
@@ -2060,7 +2338,37 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, appID, v
 	if filename == expectedGpk {
 		w.Header().Set("ETag", `"`+pkg.SHA256+`"`)
 	}
-	http.ServeContent(w, r, filename, info.ModTime(), f)
+	rec := &statusWriter{ResponseWriter: w}
+	http.ServeContent(rec, r, filename, info.ModTime(), f)
+	// Sprint 149: aggregate download counter for successful full .gpk GETs only
+	// (HEAD/Range 206/conditional 304/404 never reach status 200).
+	if filename == expectedGpk && r.Method == http.MethodGet && rec.status == http.StatusOK {
+		appID, version := pkg.AppID, pkg.Version
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := s.repo.IncrementDownload(ctx, appID, version); err != nil {
+				log.Printf("marketplace: download counter increment failed for %s %s: %v", appID, version, err)
+			}
+		}()
+	}
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
 }
 
 func safeID(s string) bool {

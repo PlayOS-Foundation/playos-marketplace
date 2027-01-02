@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "generated_at": "2027-01-02T00:00:00Z",
+  "items": [
+    { "app_id": "com.example.app02", "blurb": "Featured pick from Example Studio" },
+    { "app_id": "com.example.app00" }
+  ]
+}

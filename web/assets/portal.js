@@ -134,6 +134,82 @@
     return out;
   }
 
+  var ACCENT_RE = /^#[0-9a-fA-F]{6}$/;
+  var STORE_LOGO_PATH_RE = /^\/[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
+  var DESCRIPTION_MAX = 300;
+
+  function storeAccent(raw) {
+    return typeof raw === "string" && ACCENT_RE.test(raw) ? raw : "";
+  }
+
+  function storeDescription(raw) {
+    if (typeof raw !== "string") return "";
+    var s = raw.trim();
+    if (!s || s.length > DESCRIPTION_MAX) return "";
+    if (/[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s;
+  }
+
+  function storeHomepage(raw) {
+    return safeLinkUrl(raw) || "";
+  }
+
+  function storeLogoUrl(raw, pageHost) {
+    if (typeof raw !== "string" || !raw) return null;
+    if (raw.charAt(0) === "/" && raw.charAt(1) !== "/" && raw.indexOf("..") === -1 && STORE_LOGO_PATH_RE.test(raw)) {
+      return raw;
+    }
+    return safeScreenshotUrl(raw, pageHost);
+  }
+
+  function parseStoreInfo(data, pageHost) {
+    var d = (data && typeof data === "object") ? data : {};
+    return {
+      store_id: typeof d.store_id === "string" && d.store_id ? d.store_id : "official",
+      name: typeof d.name === "string" && d.name ? d.name : "PlayOS Store",
+      fingerprint: typeof d.public_key_fingerprint === "string" ? d.public_key_fingerprint : "",
+      description: storeDescription(d.description),
+      homepage: storeHomepage(d.homepage),
+      accent: storeAccent(d.accent),
+      logo_url: storeLogoUrl(d.logo_url, pageHost) || ""
+    };
+  }
+
+  // Admin-curated featured list from /api/v1/marketplace/featured.json.
+  function parseFeaturedDoc(doc) {
+    if (!doc || typeof doc !== "object" || !Array.isArray(doc.items)) return [];
+    var out = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < doc.items.length && out.length < 20; i++) {
+      var raw = doc.items[i];
+      if (!raw || typeof raw !== "object") continue;
+      var id = typeof raw.app_id === "string" ? raw.app_id : "";
+      if (!APP_ID_RE.test(id) || seen[id]) continue;
+      seen[id] = true;
+      var blurb = typeof raw.blurb === "string" ? raw.blurb.trim().slice(0, 200) : "";
+      out.push({ app_id: id, blurb: blurb });
+    }
+    return out;
+  }
+
+  // "New" shelf: catalog entries ordered by meta updated_at desc (tie-break app id).
+  function shelfNewItems(items, metaIndex, limit) {
+    if (!Array.isArray(items) || !metaIndex) return [];
+    var withMeta = [];
+    for (var i = 0; i < items.length; i++) {
+      var m = metaIndex[items[i].app_id];
+      if (!m || !m.updated_at) continue;
+      var ts = Date.parse(m.updated_at);
+      if (!isFinite(ts)) continue;
+      withMeta.push({ item: items[i], t: ts });
+    }
+    withMeta.sort(function (a, b) {
+      if (b.t !== a.t) return b.t - a.t;
+      return a.item.app_id < b.item.app_id ? -1 : (a.item.app_id > b.item.app_id ? 1 : 0);
+    });
+    return withMeta.slice(0, limit || 6).map(function (entry) { return entry.item; });
+  }
+
   function parseAppDetail(doc) {
     if (!doc || typeof doc !== "object") return null;
     var meta = (doc.metadata && typeof doc.metadata === "object") ? doc.metadata : {};
@@ -568,11 +644,7 @@
       if (!res.ok) throw new Error("store info " + res.status);
       return res.json();
     }).then(function (data) {
-      var info = {
-        store_id: typeof data.store_id === "string" && data.store_id ? data.store_id : "official",
-        name: typeof data.name === "string" && data.name ? data.name : "PlayOS Store",
-        fingerprint: typeof data.public_key_fingerprint === "string" ? data.public_key_fingerprint : ""
-      };
+      var info = parseStoreInfo(data, window.location.host);
       storageSet(sessionStore(), STORE_INFO_KEY, JSON.stringify({ at: Date.now(), info: info }));
       return info;
     }).catch(function () {
@@ -586,7 +658,10 @@
   }
 
   function applyStoreInfo(info) {
-    storeInfo = info || { store_id: "official", name: "PlayOS Store", fingerprint: "" };
+    storeInfo = info || parseStoreInfo({}, window.location.host);
+    if (typeof storeInfo.description !== "string") {
+      storeInfo = parseStoreInfo(storeInfo, window.location.host);
+    }
     Array.prototype.forEach.call(document.querySelectorAll("[data-store-name]"), function (node) {
       node.textContent = storeInfo.name;
     });
@@ -600,6 +675,43 @@
     if (badge) badge.textContent = storeBadgeText();
     var source = document.getElementById("detail-source");
     if (source) source.textContent = storeInfo.name;
+    // Sprint 149: presentation fields (validated; CSP-safe).
+    if (storeInfo.accent && document.documentElement && document.documentElement.style &&
+        document.documentElement.style.setProperty) {
+      document.documentElement.style.setProperty("--accent", storeInfo.accent);
+    }
+    var descNodes = document.querySelectorAll("[data-store-description]");
+    Array.prototype.forEach.call(descNodes, function (node) {
+      if (storeInfo.description) {
+        node.textContent = storeInfo.description;
+        node.hidden = false;
+      } else {
+        node.textContent = "";
+        node.hidden = true;
+      }
+    });
+    var homepage = document.getElementById("store-homepage");
+    if (homepage) {
+      if (storeInfo.homepage) {
+        homepage.href = storeInfo.homepage;
+        homepage.hidden = false;
+      } else {
+        homepage.removeAttribute("href");
+        homepage.hidden = true;
+      }
+    }
+    var logo = document.getElementById("store-logo");
+    if (logo) {
+      if (storeInfo.logo_url) {
+        logo.src = storeInfo.logo_url;
+        logo.alt = (storeInfo.name || "PlayOS Store") + " logo";
+        logo.hidden = false;
+      } else {
+        logo.removeAttribute("src");
+        logo.alt = "";
+        logo.hidden = true;
+      }
+    }
   }
 
   function setCatalogGenerated(value) {
@@ -885,6 +997,9 @@
     var metaIndex = null;
     var chipsKey = "";
     var metaPromise = null;
+    var shelvesHost = document.getElementById("shelves");
+    var featuredEntries = [];
+    var featuredPromise = null;
 
     function availableCategories() {
       if (!metaIndex) return [];
@@ -1078,8 +1193,83 @@
       withViewTransition(render);
     }
 
+    function catalogIndex() {
+      var map = Object.create(null);
+      for (var i = 0; i < allItems.length; i++) map[allItems[i].app_id] = allItems[i];
+      return map;
+    }
+
+    function fetchFeatured() {
+      return fetch("/api/v1/marketplace/featured.json", { headers: { Accept: "application/json" } })
+        .then(function (res) {
+          if (!res.ok) throw new Error("featured " + res.status);
+          return res.json();
+        })
+        .then(function (doc) {
+          featuredEntries = parseFeaturedDoc(doc);
+          return featuredEntries;
+        })
+        .catch(function () {
+          featuredEntries = [];
+          return featuredEntries;
+        });
+    }
+
+    function renderShelves() {
+      if (!shelvesHost) return;
+      var filtered = !!(state.q || state.type || state.category);
+      if (!loaded || filtered) {
+        shelvesHost.hidden = true;
+        shelvesHost.textContent = "";
+        return;
+      }
+      var byId = catalogIndex();
+      var featured = [];
+      for (var i = 0; i < featuredEntries.length; i++) {
+        var item = byId[featuredEntries[i].app_id];
+        if (item) featured.push({ item: item, blurb: featuredEntries[i].blurb });
+      }
+      var fresh = shelfNewItems(allItems, metaIndex, 6);
+      shelvesHost.textContent = "";
+      if (!featured.length && !fresh.length) {
+        shelvesHost.hidden = true;
+        return;
+      }
+      function shelf(id, title, nodes) {
+        var sec = el("section", "shelf");
+        sec.id = id;
+        var head = el("div", "shelf-head");
+        head.appendChild(el("h2", "shelf-title", title));
+        var browse = el("a", "shelf-browse", "Browse all");
+        browse.href = "#catalog-list";
+        head.appendChild(browse);
+        sec.appendChild(head);
+        var row = el("div", "shelf-row");
+        for (var k = 0; k < nodes.length; k++) row.appendChild(nodes[k]);
+        sec.appendChild(row);
+        return sec;
+      }
+      if (featured.length) {
+        var fNodes = [];
+        for (var f = 0; f < featured.length; f++) {
+          var wrap = el("div", "shelf-item");
+          wrap.appendChild(catalogCard(featured[f].item));
+          if (featured[f].blurb) wrap.appendChild(el("p", "shelf-blurb", featured[f].blurb));
+          fNodes.push(wrap);
+        }
+        shelvesHost.appendChild(shelf("shelf-featured", "Featured", fNodes));
+      }
+      if (fresh.length) {
+        var nNodes = [];
+        for (var n = 0; n < fresh.length; n++) nNodes.push(catalogCard(fresh[n]));
+        shelvesHost.appendChild(shelf("shelf-new", "New", nNodes));
+      }
+      shelvesHost.hidden = false;
+    }
+
     function render() {
       if (!loaded) return;
+      renderShelves();
       syncChips();
       var visible = computeVisible(allItems, state, metaIndex);
       if (visibleCount < PAGE_SIZE) visibleCount = PAGE_SIZE;
@@ -1191,7 +1381,7 @@
       if (count) count.textContent = "";
       // Wait for the metadata index before painting the grid so the category
       // chip row does not shift the layout after first render (CLS).
-      Promise.all([fetchCatalog(""), metaPromise || Promise.resolve(null)]).then(function (results) {
+      Promise.all([fetchCatalog(""), metaPromise || Promise.resolve(null), featuredPromise || Promise.resolve(null)]).then(function (results) {
         var res = results[0];
         if (res.notModified) return;
         cacheAndApply(url, res);
@@ -1249,7 +1439,11 @@
 
     syncControls();
     metaPromise = loadMeta();
+    featuredPromise = fetchFeatured();
     load();
+    featuredPromise.then(function () {
+      if (loaded) render();
+    });
   }
 
   /* ---------- App detail page ---------- */
@@ -1814,9 +2008,20 @@
 
   /* ---------- Boot ---------- */
 
+  function registerServiceWorker() {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    if (window.location.protocol !== "https:" && window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1") return;
+    if (isPreview()) return;
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    });
+  }
+
   function boot() {
     var page = document.body.getAttribute("data-page");
     rewriteAuthLinks();
+    registerServiceWorker();
     loadStoreInfo().then(applyStoreInfo);
     if (page === "app") {
       initAppPage();
@@ -1854,7 +2059,14 @@
     parseMetaDoc: parseMetaDoc,
     parseAppDetail: parseAppDetail,
     safeScreenshotUrl: safeScreenshotUrl,
-    safeLinkUrl: safeLinkUrl
+    safeLinkUrl: safeLinkUrl,
+    parseStoreInfo: parseStoreInfo,
+    parseFeaturedDoc: parseFeaturedDoc,
+    shelfNewItems: shelfNewItems,
+    storeAccent: storeAccent,
+    storeDescription: storeDescription,
+    storeHomepage: storeHomepage,
+    storeLogoUrl: storeLogoUrl
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exportsApi;

@@ -121,7 +121,7 @@ test("category chips filter with URL state and the Recently updated sort works",
   await expect(sortSelect.locator('option[value="updated"]')).toBeEnabled();
 
   await chips.locator(".chip", { hasText: /^puzzle$/ }).click();
-  await expect(page.locator(".app-card")).toHaveCount(2);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(2);
   await expect(page.locator("#result-count")).toHaveText("2 of 30 apps");
   expect(page.url()).toMatch(/[?&]category=puzzle/);
   expect(page.url()).toMatch(/[?&]catalog=fixture-catalog\.json/);
@@ -129,18 +129,18 @@ test("category chips filter with URL state and the Recently updated sort works",
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(".app-card");
-  await expect(page.locator(".app-card")).toHaveCount(2);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(2);
   await expect(chips.locator(".chip[data-category='puzzle']")).toHaveAttribute("aria-pressed", "true");
 
   await page.selectOption("#sort-select", "updated");
-  await expect(page.locator(".app-name").first()).toHaveText("App 00");
+  await expect(page.locator("#catalog-list .app-name").first()).toHaveText("App 00");
   expect(page.url()).toMatch(/[?&]sort=updated/);
 
   // Clear filters resets category too.
   await page.fill("#search-input", "zzzz-no-match");
   await expect(page.locator(".state h2")).toHaveText("No matches");
   await page.click(".state-actions .btn-primary");
-  await expect(page.locator(".app-card")).toHaveCount(24);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(24);
   expect(page.url()).not.toMatch(/[?&]category=/);
   await expect(page.locator("#sort-select")).toHaveValue("name");
 });
@@ -157,7 +157,7 @@ test("without metadata the chips stay hidden and the updated sort is disabled", 
   await expect(page.locator("#sort-select")).toHaveValue("name");
   // The catalog still works with the existing filters.
   await page.selectOption("#type-filter", "theme");
-  await expect(page.locator(".app-card")).toHaveCount(5);
+  await expect(page.locator("#catalog-list .app-card")).toHaveCount(5);
 });
 
 test("View Transitions are used only when motion is allowed", async ({ browser }) => {
@@ -178,7 +178,7 @@ test("View Transitions are used only when motion is allowed", async ({ browser }
   await installRoutes(normalPage, normalState);
   await openCatalog(normalPage, normalState);
   await normalPage.selectOption("#sort-select", "size");
-  await normalPage.waitForFunction(() => document.querySelector(".app-name").textContent === "App 00");
+  await normalPage.waitForFunction(() => document.querySelector("#catalog-list .app-name").textContent === "App 00");
   const normalCalls = await normalPage.evaluate(() => window.__vtCalls || 0);
   if (await normalPage.evaluate(() => typeof document.startViewTransition === "function")) {
     expect(normalCalls).toBeGreaterThan(0);
@@ -202,7 +202,7 @@ test("View Transitions are used only when motion is allowed", async ({ browser }
   await installRoutes(reducedPage, reducedState);
   await openCatalog(reducedPage, reducedState);
   await reducedPage.selectOption("#sort-select", "size");
-  await reducedPage.waitForFunction(() => document.querySelector(".app-name").textContent === "App 00");
+  await reducedPage.waitForFunction(() => document.querySelector("#catalog-list .app-name").textContent === "App 00");
   const reducedCalls = await reducedPage.evaluate(() => window.__vtCalls || 0);
   expect(reducedCalls).toBe(0);
   await reducedCtx.close();

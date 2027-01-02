@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,7 @@ const (
 	AuditChannelUnpublish  = "channel_unpublish"
 	AuditMetadataUpdate    = "metadata_update"
 	AuditAppMetadataUpdate = "app_metadata_update"
+	AuditFeaturedUpdate    = "featured_update"
 )
 
 // ErrNotFound is returned when a package does not exist.
@@ -126,6 +128,20 @@ type AppMetadata struct {
 	UpdatedAt       time.Time
 }
 
+// FeaturedEntry is one admin-curated featured list entry (Sprint 149).
+type FeaturedEntry struct {
+	AppID     string
+	Position  int
+	Blurb     string
+	UpdatedAt time.Time
+}
+
+// DownloadKey identifies a package row for aggregate download counters (Sprint 149).
+type DownloadKey struct {
+	AppID   string
+	Version string
+}
+
 // Delta is one marketplace delta row (Sprint 132).
 type Delta struct {
 	ID          int64
@@ -162,6 +178,12 @@ type Repository interface {
 	GetAppMetadata(ctx context.Context, appID string) (*AppMetadata, error)
 	UpsertAppMetadata(ctx context.Context, m *AppMetadata, actorSub, actorName string, now time.Time) (*AppMetadata, error)
 	ListAppMetadata(ctx context.Context) ([]AppMetadata, error)
+	// Featured list and aggregate download stats (Sprint 149).
+	ListFeatured(ctx context.Context) ([]FeaturedEntry, error)
+	ReplaceFeatured(ctx context.Context, items []FeaturedEntry, actorSub, actorName string, now time.Time) ([]FeaturedEntry, error)
+	IncrementDownload(ctx context.Context, appID, version string) error
+	DownloadCount(ctx context.Context, appID, version string) (int64, error)
+	DownloadCounts(ctx context.Context) (map[DownloadKey]int64, error)
 	GetDelta(ctx context.Context, appID, fromVersion, toVersion string) (*Delta, error)
 	InsertDelta(ctx context.Context, d *Delta) (bool, error)
 	ListDeltas(ctx context.Context) ([]Delta, error)
@@ -660,6 +682,146 @@ func (r *PostgresRepository) UpsertAppMetadata(ctx context.Context, m *AppMetada
 	return out, nil
 }
 
+const featuredColumns = `app_id, position, blurb, updated_at`
+
+func scanFeatured(sc scanner) (*FeaturedEntry, error) {
+	var e FeaturedEntry
+	if err := sc.Scan(&e.AppID, &e.Position, &e.Blurb, &e.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+func (r *PostgresRepository) ListFeatured(ctx context.Context) ([]FeaturedEntry, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+featuredColumns+` FROM store_featured ORDER BY position ASC, app_id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]FeaturedEntry, 0)
+	for rows.Next() {
+		e, err := scanFeatured(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *e)
+	}
+	return out, rows.Err()
+}
+
+func featuredEqual(a, b []FeaturedEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].AppID != b[i].AppID || a[i].Blurb != b[i].Blurb {
+			return false
+		}
+	}
+	return true
+}
+
+func featuredIDs(items []FeaturedEntry) string {
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.AppID)
+	}
+	return strings.Join(ids, ",")
+}
+
+func (r *PostgresRepository) ReplaceFeatured(ctx context.Context, items []FeaturedEntry, actorSub, actorName string, now time.Time) ([]FeaturedEntry, error) {
+	now = now.UTC()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	current, err := func() ([]FeaturedEntry, error) {
+		rows, err := tx.QueryContext(ctx, `SELECT `+featuredColumns+` FROM store_featured ORDER BY position ASC, app_id ASC`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := make([]FeaturedEntry, 0)
+		for rows.Next() {
+			e, err := scanFeatured(rows)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, *e)
+		}
+		return out, rows.Err()
+	}()
+	if err != nil {
+		return nil, err
+	}
+	next := make([]FeaturedEntry, len(items))
+	for i, it := range items {
+		next[i] = FeaturedEntry{AppID: it.AppID, Position: i, Blurb: it.Blurb, UpdatedAt: now}
+	}
+	if !featuredEqual(current, next) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM store_featured`); err != nil {
+			return nil, err
+		}
+		for _, it := range next {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO store_featured (app_id, position, blurb, updated_at) VALUES ($1,$2,$3,$4)`,
+				it.AppID, it.Position, it.Blurb, now); err != nil {
+				return nil, err
+			}
+		}
+		if err := insertAuditTx(ctx, tx, AuditFeaturedUpdate, "", "", "", actorSub, actorName, featuredIDs(next), now); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return next, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return current, nil
+}
+
+func (r *PostgresRepository) IncrementDownload(ctx context.Context, appID, version string) error {
+	_, err := r.db.ExecContext(ctx, `INSERT INTO package_downloads (app_id, version, downloads, updated_at)
+		VALUES ($1,$2,1,now())
+		ON CONFLICT (app_id, version) DO UPDATE SET
+			downloads = package_downloads.downloads + 1,
+			updated_at = now()`, appID, version)
+	return err
+}
+
+func (r *PostgresRepository) DownloadCount(ctx context.Context, appID, version string) (int64, error) {
+	var n int64
+	err := r.db.QueryRowContext(ctx, `SELECT downloads FROM package_downloads WHERE app_id=$1 AND version=$2`, appID, version).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (r *PostgresRepository) DownloadCounts(ctx context.Context) (map[DownloadKey]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT app_id, version, downloads FROM package_downloads`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[DownloadKey]int64)
+	for rows.Next() {
+		var k DownloadKey
+		var n int64
+		if err := rows.Scan(&k.AppID, &k.Version, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
 const deltaColumns = `id, app_id, from_version, from_sha256, to_version, to_sha256,
 	format, size_bytes, sha256, storage_path, created_at`
 
@@ -745,13 +907,16 @@ type MemoryRepository struct {
 	deltas    map[string]*Delta
 	audit     []AuditEvent
 	metadata  map[string]*AppMetadata
+	featured  []FeaturedEntry
+	downloads map[DownloadKey]int64
 }
 
 // NewMemoryRepository creates an empty in-memory repository.
 func NewMemoryRepository() *MemoryRepository {
 	return &MemoryRepository{packages: make(map[string]*Package),
-		deltas:   make(map[string]*Delta),
-		metadata: make(map[string]*AppMetadata)}
+		deltas:    make(map[string]*Delta),
+		metadata:  make(map[string]*AppMetadata),
+		downloads: make(map[DownloadKey]int64)}
 }
 
 func memKey(appID, version string) string { return appID + "\x00" + version }
@@ -1028,6 +1193,57 @@ func (m *MemoryRepository) UpsertAppMetadata(_ context.Context, meta *AppMetadat
 		m.appendAuditLocked(AuditEvent{Kind: AuditAppMetadataUpdate, AppID: meta.AppID, ActorSub: actorSub, ActorName: actorName, CreatedAt: now})
 	}
 	return cloneAppMetadata(stored), nil
+}
+
+func cloneFeatured(src []FeaturedEntry) []FeaturedEntry {
+	out := make([]FeaturedEntry, len(src))
+	copy(out, src)
+	return out
+}
+
+func (m *MemoryRepository) ListFeatured(_ context.Context) ([]FeaturedEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return cloneFeatured(m.featured), nil
+}
+
+func (m *MemoryRepository) ReplaceFeatured(_ context.Context, items []FeaturedEntry, actorSub, actorName string, now time.Time) ([]FeaturedEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now = now.UTC()
+	next := make([]FeaturedEntry, len(items))
+	for i, it := range items {
+		next[i] = FeaturedEntry{AppID: it.AppID, Position: i, Blurb: it.Blurb, UpdatedAt: now}
+	}
+	if !featuredEqual(m.featured, next) {
+		m.featured = cloneFeatured(next)
+		m.appendAuditLocked(AuditEvent{Kind: AuditFeaturedUpdate, ActorSub: actorSub, ActorName: actorName, Detail: featuredIDs(next), CreatedAt: now})
+		return cloneFeatured(next), nil
+	}
+	return cloneFeatured(m.featured), nil
+}
+
+func (m *MemoryRepository) IncrementDownload(_ context.Context, appID, version string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.downloads[DownloadKey{AppID: appID, Version: version}]++
+	return nil
+}
+
+func (m *MemoryRepository) DownloadCount(_ context.Context, appID, version string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.downloads[DownloadKey{AppID: appID, Version: version}], nil
+}
+
+func (m *MemoryRepository) DownloadCounts(_ context.Context) (map[DownloadKey]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[DownloadKey]int64, len(m.downloads))
+	for k, v := range m.downloads {
+		out[k] = v
+	}
+	return out, nil
 }
 
 func (m *MemoryRepository) List(_ context.Context, publisherID string, all bool, status string) ([]Package, error) {

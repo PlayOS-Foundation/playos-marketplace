@@ -66,6 +66,17 @@ The historical `.play` extension is superseded by **`.gpk`**.
   `offset` parameters (`market.AuditQuery` on `Repository.ListAudit`, Postgres + memory);
   OpenAPI updated; the publisher console itself (`auth.playos.dev/publisher`) is hosted by
   the `playos-cloud` BFF, which proxies `/publisher/api/marketplace/*` here.
+  **S149:** additive store presentation fields on `/store` (`description`, `homepage`,
+  `accent`, `logo_url` — config-validated, present only when configured); migration
+  `0005_store_featured.sql` (`store_featured` + `marketplace_audit_kind_check` gains
+  `featured_update`) with admin `GET/PUT /api/v1/marketplace/admin/featured` (audited) and
+  public `featured.json`; migration `0006_package_downloads.sql` with aggregate counters on
+  successful `.gpk` GETs, owner/admin `…/packages/{app}/{ver}/stats` and owner/admin-only
+  `downloads` in package DTOs (public detail unchanged); portal `featured.json`/`New` shelves,
+  store theming, service worker `web/sw.js` (embedded + `GET /sw.js` headers; Caddy route in
+  `playos-cloud`); portal asset pins `portal.css?v=8`/`portal.js?v=7`; `web-test` runs
+  `serve.py` with `serviceWorkers: "block"` by default plus `storefront.spec.js` and
+  `offline.spec.js`.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
   builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
   uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`

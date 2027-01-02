@@ -1038,3 +1038,22 @@ select:focus-visible { outline: none; }
 /* Keep the footer below the fold while the signed-in catalog section swaps in
  * (avoids a large layout shift in Lighthouse CLS measurement). */
 body[data-page="catalog"] main { min-height: 100vh; }
+
+
+/* ---------- Sprint 149: shelves, store presentation ---------- */
+.shelves { display: flex; flex-direction: column; gap: 22px; margin: 6px 0 22px; }
+.shelves[hidden] { display: none; }
+.shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.shelf-title { margin: 0; font-family: var(--display); font-size: 18px; letter-spacing: -0.01em; }
+.shelf-browse { color: var(--accent); font-size: 13px; font-weight: 600; }
+.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.shelf-item { display: flex; flex-direction: column; gap: 6px; scroll-snap-align: start; }
+.shelf-item .app-card { height: 100%; }
+.shelf-blurb { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; padding: 0 2px; }
+.store-logo { display: block; max-height: 42px; max-width: 160px; width: auto; height: auto; margin: 10px 0 6px; border-radius: 8px; }
+.store-logo[hidden] { display: none; }
+[data-store-description][hidden] { display: none; }
+#store-homepage[hidden] { display: none; }
+@media (max-width: 620px) {
+  .shelf-row { grid-auto-columns: minmax(200px, 78vw); }
+}

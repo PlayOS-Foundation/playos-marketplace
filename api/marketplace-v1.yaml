@@ -101,6 +101,111 @@ paths:
               schema: {$ref: '#/components/schemas/MetaIndex'}
         '304':
           description: Not modified (If-None-Match matches)
+  /api/v1/marketplace/featured.json:
+    get:
+      summary: Public admin-curated featured shelf (Sprint 149)
+      description: |
+        Unsigned display-only list of admin-curated featured apps in order,
+        filtered on read to apps with at least one published version. **The
+        signed `catalog.json` remains authoritative** for the app set, version,
+        size, sha256 and download URL. ETag/304 like `meta.json`.
+      security: []
+      responses:
+        '200':
+          description: Featured shelf
+          headers:
+            ETag: {schema: {type: string}}
+            Cache-Control: {schema: {type: string, example: no-cache}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, generated_at, items]
+                properties:
+                  ok: {type: boolean}
+                  generated_at: {type: string, format: date-time}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [app_id]
+                      properties:
+                        app_id: {type: string}
+                        blurb: {type: string}
+        '304':
+          description: Not modified (If-None-Match matches)
+  /api/v1/marketplace/admin/featured:
+    get:
+      summary: Read the ordered featured list (admin only, Sprint 149)
+      responses:
+        '200':
+          description: Stored featured list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, items]
+                properties:
+                  ok: {type: boolean}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/FeaturedItem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      summary: Replace the ordered featured list (admin only; audited, Sprint 149)
+      description: |
+        Replaces the ordered featured list (cap 20; unique `app_id`s; each app
+        must have at least one published version; optional blurb ≤ 200 chars;
+        empty list clears the shelf). Audited as `featured_update` only when the
+        list changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [app_id]
+                    properties:
+                      app_id: {type: string}
+                      blurb: {type: string, maxLength: 200}
+      responses:
+        '200':
+          description: Saved featured list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, items]
+                properties:
+                  ok: {type: boolean}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/FeaturedItem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /sw.js:
+    get:
+      summary: Store portal service worker (Sprint 149)
+      description: |
+        Static service worker script served from the portal root with
+        `Content-Type: text/javascript`, `Cache-Control: no-cache` and
+        `Service-Worker-Allowed: /`.
+      security: []
+      responses:
+        '200':
+          description: Service worker script
+          content:
+            text/javascript:
+              schema: {type: string}
   /api/v1/marketplace/deltas.json:
     get:
       summary: Signed deltas-v1 index (canonical JSON bytes; Sprint 132)
@@ -333,6 +438,32 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/packages/{app_id}/{version}/stats:
+    get:
+      summary: Aggregate download count for a package (owner or admin, Sprint 149)
+      description: |
+        Approximate aggregate download count for the package (successful full
+        `.gpk` GETs only; no personal data is recorded). Other publishers get
+        403.
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '200':
+          description: Download stats
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, app_id, version, downloads]
+                properties:
+                  ok: {type: boolean}
+                  app_id: {type: string}
+                  version: {type: string}
+                  downloads: {type: integer, format: int64}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/marketplace/packages/{app_id}/{version}/publish:
     post:
       summary: Publish a package (owner publisher or admin); re-signs catalog
@@ -474,7 +605,7 @@ paths:
           schema: {type: string}
         - name: kind
           in: query
-          schema: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update]}
+          schema: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update]}
         - name: actor_sub
           in: query
           schema: {type: string}
@@ -500,7 +631,7 @@ paths:
                       type: object
                       properties:
                         id: {type: integer}
-                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update]}
+                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update]}
                         app_id: {type: string}
                         version: {type: string}
                         channel: {type: string}
@@ -609,6 +740,27 @@ components:
         catalog_url: {type: string, format: uri}
         api_base: {type: string, format: uri}
         status: {type: string, example: ok}
+        description:
+          type: string
+          description: Optional store description (Sprint 149; present only when configured)
+        homepage:
+          type: string
+          format: uri
+          description: Optional https store homepage (present only when configured)
+        accent:
+          type: string
+          description: Optional store accent colour (#rrggbb; present only when configured)
+        logo_url:
+          type: string
+          description: Optional store logo URL (same-origin path or https store host; present only when configured)
+    FeaturedItem:
+      type: object
+      required: [app_id, position]
+      properties:
+        app_id: {type: string}
+        position: {type: integer}
+        blurb: {type: string}
+        updated_at: {type: string, format: date-time}
     CatalogItem:
       type: object
       required: [app_id, type, version, size, sha256, url, min_api]
@@ -776,6 +928,10 @@ components:
         categories:
           type: array
           items: {type: string}
+        downloads:
+          type: integer
+          format: int64
+          description: Aggregate download count (owner/admin responses only, Sprint 149; never on the public published detail)
     UploadResult:
       type: object
       required: [ok, app_id, version, type, sha256, size, status, duplicate, filename, download_url]

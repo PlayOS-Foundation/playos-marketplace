@@ -29,7 +29,7 @@ func TestPostgresRepository(t *testing.T) {
 	if err := RunMigrations(ctx, db, migrations.Files); err != nil {
 		t.Fatalf("second migrations run (idempotent): %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `TRUNCATE packages, package_channels, package_deltas, app_metadata, marketplace_audit RESTART IDENTITY`); err != nil {
+	if _, err := db.ExecContext(ctx, `TRUNCATE packages, package_channels, package_deltas, app_metadata, store_featured, package_downloads, marketplace_audit RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 	repo := NewPostgresRepository(db)
@@ -169,5 +169,38 @@ func TestPostgresRepository(t *testing.T) {
 	auditNoActor, err := repo.ListAudit(ctx, AuditQuery{AppID: appMeta.AppID, ActorSub: "nobody", Limit: 10})
 	if err != nil || len(auditNoActor) != 0 {
 		t.Fatalf("audit actor filter (other): %+v err=%v", auditNoActor, err)
+	}
+	// Sprint 149: featured list (audited on change) and download counters.
+	nowF := now.Add(3 * time.Hour)
+	featured, err := repo.ReplaceFeatured(ctx, []FeaturedEntry{{AppID: p.AppID, Blurb: "PG pick"}}, "admin-1", "admin", nowF)
+	if err != nil || len(featured) != 1 || featured[0].Position != 0 || featured[0].Blurb != "PG pick" {
+		t.Fatalf("replace featured: %+v err=%v", featured, err)
+	}
+	if _, err := repo.ReplaceFeatured(ctx, []FeaturedEntry{{AppID: p.AppID, Blurb: "PG pick"}}, "admin-1", "admin", nowF.Add(time.Hour)); err != nil {
+		t.Fatalf("no-op replace featured: %v", err)
+	}
+	listed, err := repo.ListFeatured(ctx)
+	if err != nil || len(listed) != 1 || listed[0].AppID != p.AppID {
+		t.Fatalf("list featured: %+v err=%v", listed, err)
+	}
+	featuredAudit, err := repo.ListAudit(ctx, AuditQuery{Kind: AuditFeaturedUpdate, Limit: 10})
+	if err != nil || len(featuredAudit) != 1 || featuredAudit[0].ActorSub != "admin-1" || featuredAudit[0].Detail != p.AppID {
+		t.Fatalf("featured audit: %+v err=%v", featuredAudit, err)
+	}
+	if err := repo.IncrementDownload(ctx, p.AppID, p.Version); err != nil {
+		t.Fatalf("increment download: %v", err)
+	}
+	if err := repo.IncrementDownload(ctx, p.AppID, p.Version); err != nil {
+		t.Fatalf("second increment: %v", err)
+	}
+	if n, err := repo.DownloadCount(ctx, p.AppID, p.Version); err != nil || n != 2 {
+		t.Fatalf("download count=%d err=%v", n, err)
+	}
+	if n, err := repo.DownloadCount(ctx, "missing", "1.0.0"); err != nil || n != 0 {
+		t.Fatalf("missing download count=%d err=%v", n, err)
+	}
+	counts, err := repo.DownloadCounts(ctx)
+	if err != nil || counts[DownloadKey{AppID: p.AppID, Version: p.Version}] != 2 {
+		t.Fatalf("download counts=%v err=%v", counts, err)
 	}
 }
