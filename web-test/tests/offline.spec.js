@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Sprint 149 — conservative service worker: offline shell + catalog, cache purge,
  * and pass-through of admin/auth/preview requests. This spec allows the service
  * worker; all other specs run with serviceWorkers: "block" (playwright.config). */

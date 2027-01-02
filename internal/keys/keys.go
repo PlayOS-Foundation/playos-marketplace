@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package keys parses PlayOS Ed25519 seeds/public keys (hex, base64 or raw).
 package keys
 

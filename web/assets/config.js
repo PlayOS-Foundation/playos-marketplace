@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* PlayOS Store portal runtime configuration.
  * PLAYOS_AUTH_ORIGIN is the public PlayOSUniverse identity origin (auth.playos.dev).
  * PLAYOS_CATALOG_URL is the same-origin signed catalog endpoint; a standalone

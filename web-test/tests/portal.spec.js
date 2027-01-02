@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* PlayOS Store portal smoke suite — the committed version of the Sprint 142
  * browser smoke (22 checks), driven by the fixture catalog in fixtures/. */
 const { test, expect } = require("@playwright/test");

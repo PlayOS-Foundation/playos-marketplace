@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Command marketplaced is the hosted API-first PlayOS marketplace service
 // (Sprint 117): publisher upload/verification, signed catalog, package downloads.
 package main

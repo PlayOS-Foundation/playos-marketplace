@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package catalog builds, signs and verifies PlayOS catalog-v1 documents.
 package catalog
 

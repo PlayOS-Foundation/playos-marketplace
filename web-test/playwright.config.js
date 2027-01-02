@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 const { defineConfig, devices } = require("@playwright/test");
 
 const PORT = process.env.PORT || "8142";

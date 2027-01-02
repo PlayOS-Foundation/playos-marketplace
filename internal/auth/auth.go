@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package auth validates Keycloak OIDC access tokens (RS256) for publisher
 // and admin marketplace operations.
 package auth

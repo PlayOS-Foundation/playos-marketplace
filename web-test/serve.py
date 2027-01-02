@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Fixture server for the PlayOS Store portal browser/Lighthouse suites (Sprint 146).
 
 Stdlib only. Serves ../web with same-origin fixture API endpoints so the

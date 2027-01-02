@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package gpk implements the PlayOS GPK1 package parser and verifier used by
 // the hosted marketplace (mirrors playos_cli/package.py verify_package).
 package gpk

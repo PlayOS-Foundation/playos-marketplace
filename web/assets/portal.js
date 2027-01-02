@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* PlayOS Store player portal — catalog browse, app detail and PlayOSUniverse
  * sign-in state (Sprint 133, extended by Sprint 142 and Sprint 146).
  *
@@ -1970,9 +1971,8 @@
     if (metadata && metadata.homepage) {
       grid.appendChild(infoLinkCell("Homepage", metadata.homepage, metadata.homepage));
     }
-    if (metadata && metadata.license) {
-      grid.appendChild(infoCell("License", metadata.license, false));
-    }
+    var licenseText = (metadata && metadata.license) ? metadata.license : "License not specified";
+    grid.appendChild(infoLinkCell("License", "https://playos.dev/licenses.html", licenseText));
     if (item.sha256) grid.appendChild(infoCell("Package SHA-256", item.sha256, true));
     body.appendChild(grid);
 

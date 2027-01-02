@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package market defines the marketplace package metadata model and its
 // PostgreSQL / in-memory repositories.
 package market

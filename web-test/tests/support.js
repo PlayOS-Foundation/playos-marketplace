@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Shared helpers for the PlayOS Store portal browser suites (Sprint 144). */
 const fs = require("fs");
 const path = require("path");

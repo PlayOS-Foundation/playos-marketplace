@@ -1,3 +1,5 @@
+> **License:** see [`README.md`](README.md) `## License`, `LICENSE` and `NOTICE`/`THIRD_PARTY_NOTICES.md`.
+
 # AGENTS.md — playos-marketplace
 
 Guidance for AI agents and contributors working in this repository.
@@ -74,7 +76,7 @@ The historical `.play` extension is superseded by **`.gpk`**.
   successful `.gpk` GETs, owner/admin `…/packages/{app}/{ver}/stats` and owner/admin-only
   `downloads` in package DTOs (public detail unchanged); portal `featured.json`/`New` shelves,
   store theming, service worker `web/sw.js` (embedded + `GET /sw.js` headers; Caddy route in
-  `playos-cloud`); portal asset pins `portal.css?v=8`/`portal.js?v=8`; `web-test` runs
+  `playos-cloud`); portal asset pins `portal.css?v=9`/`portal.js?v=9`; `web-test` runs
   `serve.py` with `serviceWorkers: "block"` by default plus `storefront.spec.js` and
   `offline.spec.js`.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and

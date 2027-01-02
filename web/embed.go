@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package web embeds the PlayOS Store player portal served by marketplaced.
 package web
 

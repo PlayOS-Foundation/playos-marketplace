@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package delta implements the PlayOS GPD1 delta container verifier and the
 // signed store deltas-v1 index (Sprint 132).
 package delta

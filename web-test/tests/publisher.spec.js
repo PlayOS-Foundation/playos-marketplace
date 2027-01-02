@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Publisher filter on the catalog: meta.json-derived select, URL state round-trip
  * and the detail-page publisher link into the filtered catalog. */
 const { test, expect } = require("@playwright/test");

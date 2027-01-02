@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* PlayOS Store service worker (Sprint 149).
  *
  * Conservative, versioned offline support for the player portal:
@@ -19,9 +20,9 @@ var CACHE_NAME = CACHE_PREFIX + VERSION;
 var SHELL_ASSETS = [
   "/",
   "/assets/tokens.css?v=1",
-  "/assets/portal.css?v=8",
+  "/assets/portal.css?v=9",
   "/assets/config.js?v=3",
-  "/assets/portal.js?v=8"
+  "/assets/portal.js?v=9"
 ];
 
 var DATA_PATHS = [

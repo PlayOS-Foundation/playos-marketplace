@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package httpapi implements the hosted PlayOS marketplace HTTP API.
 package httpapi
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Sprint 149 — store presentation fields and Featured / New shelves. */
 const { test, expect } = require("@playwright/test");
 const { BASE, newState, installRoutes, openCatalog, collectErrors } = require("./support");

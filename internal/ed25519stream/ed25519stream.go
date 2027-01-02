@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package ed25519stream verifies Ed25519 signatures over a streaming message.
 //
 // Go's crypto/ed25519 requires the full message in memory; marketplace packages

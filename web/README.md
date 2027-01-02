@@ -106,7 +106,7 @@ front page.
   catalog (`?publisher=`, URL state + history/scroll restore), clears on "Clear filters" and
   hides the shelves while active; unknown values in the URL fall back to all publishers. The
   detail page "By <publisher>" line links into `/?publisher=<publisher>`.
-- Asset versions: `portal.css?v=8`, `portal.js?v=8`, `config.js?v=3`, `tokens.css?v=1` —
+- Asset versions: `portal.css?v=9`, `portal.js?v=9`, `config.js?v=3`, `tokens.css?v=1` —
   bump them in the pages that link them **and** in `internal/httpapi/portal_test.go`, and
   bump `VERSION` in `web/sw.js` (its precache list names the versioned assets).
 - **Sprint 149:** store presentation fields from `GET /api/v1/marketplace/store`
@@ -169,3 +169,7 @@ CLS ≤0.05, TBT ≤200 ms, script ≤81,920 B, stylesheet ≤51,200 B, image �
 hosts (`auth.playos.dev`, `store.playos.dev`) are blocked, `is-on-https` is skipped for the
 local HTTP server and Chrome runs with `--no-sandbox`. `marketplace-verify.yml` runs the
 Playwright suite and both Lighthouse configs.
+
+## Publisher license display
+
+The app detail page shows the publisher-chosen `license` metadata (SPDX identifier or short text) and falls back to “License not specified”; it links to https://playos.dev/licenses.html. PlayOS code licenses do not apply to publisher packages.

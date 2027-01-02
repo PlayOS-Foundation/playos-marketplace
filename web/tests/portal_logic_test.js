@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Logic tests for web/assets/portal.js (Sprint 142).
  * Pure-helper coverage for URL state, catalog cache parsing, version collapse,
  * sorting/filtering and the account-role check. No DOM/browser required.

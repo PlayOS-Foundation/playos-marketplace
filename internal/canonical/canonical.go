@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package canonical implements the PlayOS canonical JSON encoding used for
 // .gpk headers/manifests and signed catalog documents.
 //

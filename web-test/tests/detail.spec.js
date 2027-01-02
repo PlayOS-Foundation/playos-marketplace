@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Sprint 146: rich app detail, category chips / updated sort, related rows and
  * View Transitions (Playwright with the fixture catalog + metadata). */
 const { test, expect } = require("@playwright/test");

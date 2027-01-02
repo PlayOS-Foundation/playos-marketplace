@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package httpapi
 
 import (
@@ -52,8 +54,8 @@ func TestPortalAppHeadInjectionAndMetadata(t *testing.T) {
 		`data-page="app"`,
 		`id="app-detail"`,
 		`id="back-link"`,
-		`/assets/portal.js?v=8`,
-		`/assets/portal.css?v=8`,
+		`/assets/portal.js?v=9`,
+		`/assets/portal.css?v=9`,
 		`connect-src 'self' https://auth.playos.dev;`,
 	} {
 		if !strings.Contains(html, want) {

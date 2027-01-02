@@ -37,3 +37,7 @@ docs/selfhost.md           self-hosting and publisher guide
 
 Contract and background: `playos-spec/src/marketplace.md` (Part XI),
 `store-tooling.md` (Part XIII), `package-format.md` (Part X), `store-client.md` (Part XII).
+
+## License
+
+Licensed under **AGPL-3.0-only** — see [`LICENSE`](LICENSE): at the repository root; `worker/` is MIT (`worker/LICENSE`); third-party components keep their own licenses — see THIRD_PARTY_NOTICES.md.

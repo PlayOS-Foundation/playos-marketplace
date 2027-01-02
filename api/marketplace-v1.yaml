@@ -850,7 +850,7 @@ components:
           items: {type: string}
         long_description: {type: string, maxLength: 4000}
         homepage: {type: string, format: uri, maxLength: 200}
-        license: {type: string, maxLength: 200}
+        license: {type: string, maxLength: 200, description: "Publisher-chosen license (SPDX identifier or short text); optional, displayed on the public Store app page with a fallback when absent"}
         screenshots:
           type: array
           maxItems: 8
@@ -863,7 +863,7 @@ components:
       properties:
         long_description: {type: string, maxLength: 4000}
         homepage: {type: string, format: uri, maxLength: 200, description: 'empty string clears'}
-        license: {type: string, maxLength: 200, description: 'empty string clears'}
+        license: {type: string, maxLength: 200, description: 'Publisher-chosen license (SPDX identifier or short text); optional, empty string clears; displayed on the public Store app page'}
         screenshots:
           type: array
           maxItems: 8

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package storage implements the filesystem object store for marketplace packages.
 package storage
 
