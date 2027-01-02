@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -188,6 +189,34 @@ func (f *FS) CopyFrom(r io.Reader, limit int64) (string, int64, error) {
 		return "", 0, err
 	}
 	return name, n, nil
+}
+
+// List returns the sorted base names of the regular files directly under <root>/<rel>.
+// A missing directory yields an empty list (rel may be "" for the data root).
+func (f *FS) List(rel string) ([]string, error) {
+	dir := f.root
+	if rel != "" {
+		p, err := f.abs(rel)
+		if err != nil {
+			return nil, err
+		}
+		dir = p
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // ErrTooLarge is returned when an upload exceeds the configured limit.

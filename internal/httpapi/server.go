@@ -180,6 +180,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.handleAppMetadataUpdate(w, r, parts[0])
+		case len(parts) == 2 && parts[0] != "" && parts[1] == "media":
+			if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+				return
+			}
+			s.handleAppMediaList(w, r, parts[0])
+		case len(parts) == 3 && parts[0] != "" && parts[1] == "media" && parts[2] != "":
+			switch r.Method {
+			case http.MethodPut:
+				s.handleAppMediaUpload(w, r, parts[0], parts[2])
+			case http.MethodDelete:
+				s.handleAppMediaDelete(w, r, parts[0], parts[2])
+			default:
+				writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			}
 		default:
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 		}
@@ -262,6 +276,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 		}
+	case strings.HasPrefix(path, "/media/"):
+		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		rest := strings.Split(strings.TrimPrefix(path, "/media/"), "/")
+		if len(rest) != 2 || rest[0] == "" || rest[1] == "" {
+			writeError(w, http.StatusNotFound, "not_found", "media not found")
+			return
+		}
+		s.handleMediaDownload(w, r, rest[0], rest[1])
 	case strings.HasPrefix(path, "/packages/"):
 		if !s.requireMethod(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -2071,8 +2095,9 @@ func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
 	if kind != "" && kind != market.AuditChannelPublish && kind != market.AuditChannelUnpublish &&
-		kind != market.AuditMetadataUpdate && kind != market.AuditAppMetadataUpdate && kind != market.AuditFeaturedUpdate {
-		writeError(w, http.StatusBadRequest, "bad_request", "kind must be channel_publish, channel_unpublish, metadata_update, app_metadata_update or featured_update")
+		kind != market.AuditMetadataUpdate && kind != market.AuditAppMetadataUpdate &&
+		kind != market.AuditFeaturedUpdate && kind != market.AuditMediaUpload && kind != market.AuditMediaDelete {
+		writeError(w, http.StatusBadRequest, "bad_request", "kind must be channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update, media_upload or media_delete")
 		return
 	}
 	events, err := s.repo.ListAudit(r.Context(), market.AuditQuery{

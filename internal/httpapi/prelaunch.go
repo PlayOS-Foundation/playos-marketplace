@@ -115,7 +115,7 @@ func preLaunchPathKind(r *http.Request) int {
 			return preLaunchPathNone
 		}
 		return preLaunchPathData
-	case strings.HasPrefix(p, "/packages/") || strings.HasPrefix(p, "/deltas/"):
+	case strings.HasPrefix(p, "/packages/") || strings.HasPrefix(p, "/deltas/") || strings.HasPrefix(p, "/media/"):
 		return preLaunchPathData
 	}
 	return preLaunchPathNone

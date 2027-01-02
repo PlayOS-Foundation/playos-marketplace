@@ -96,6 +96,17 @@ The historical `.play` extension is superseded by **`.gpk`**.
   fallback; unknown slugs prettified; `?category=` stays slug) applied to catalog
   and detail chips; `portal.js?v=12`, SW `playos-store-v12`, `web/i18n` 113 keys;
   tests `TestAppMetadataPublisherAndCategories`, logic 19 groups, `publisher.spec.js`.
+- **Store-hosted screenshot media (Sprint 177):** `internal/httpapi/media.go` adds
+  `PUT/DELETE /api/v1/marketplace/apps/{app_id}/media/{name}` (raw PNG/JPEG body; owner or
+  admin; name `^[a-z0-9][a-z0-9._-]{0,63}$` with `.png`/`.jpg`/`.jpeg` matching the sniffed
+  type; `image.DecodeConfig` 16–4096 px; `PLAYOS_MARKETPLACE_MAX_MEDIA_BYTES` default 5 MiB;
+  16 files per app; overwrite allowed), `GET /api/v1/marketplace/apps/{app_id}/media`
+  (public list) and public `GET/HEAD /media/{app_id}/{name}` (ETag SHA-256, 304,
+  `Cache-Control: public, max-age=300`, `nosniff`, inline); storage
+  `<data>/media/<app_id>/<name>`; audit kinds `media_upload`/`media_delete` (migration
+  `0008_marketplace_media.sql`, S175's migration is `0009`); `/media/*` is a pre-launch
+  data path; `storage.FS.List`; `docs/publisher-media.md`; portal/worker/`catalog-v1`
+  unchanged.
 - **Delta updates (Sprint 132):** `internal/delta` verifies `.gpd` (`gpd-1`) deltas and
   builds/signs `deltas-v1` indexes; `POST /api/v1/marketplace/packages/{app}/{ver}/deltas`
   uploads/stores delta blobs under `deltas/<app>/<from>/<to>/` with `package_deltas`

@@ -51,6 +51,8 @@ const (
 	AuditMetadataUpdate    = "metadata_update"
 	AuditAppMetadataUpdate = "app_metadata_update"
 	AuditFeaturedUpdate    = "featured_update"
+	AuditMediaUpload       = "media_upload"
+	AuditMediaDelete       = "media_delete"
 )
 
 // ErrNotFound is returned when a package does not exist.
@@ -178,6 +180,8 @@ type Repository interface {
 	ListChannels(ctx context.Context, appID, version string) ([]string, error)
 	UpdateMetadata(ctx context.Context, appID, version, notes string, categories []string, actorSub, actorName string, now time.Time) (*Package, error)
 	ListAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, error)
+	// InsertAudit appends a single audit row (Sprint 177 media events).
+	InsertAudit(ctx context.Context, ev AuditEvent) error
 	// App-level storefront metadata (Sprint 145).
 	GetAppMetadata(ctx context.Context, appID string) (*AppMetadata, error)
 	UpsertAppMetadata(ctx context.Context, m *AppMetadata, actorSub, actorName string, now time.Time) (*AppMetadata, error)
@@ -585,6 +589,15 @@ func (r *PostgresRepository) ListAudit(ctx context.Context, q AuditQuery) ([]Aud
 		out = append(out, ev)
 	}
 	return out, rows.Err()
+}
+
+// InsertAudit appends one audit row.
+func (r *PostgresRepository) InsertAudit(ctx context.Context, ev AuditEvent) error {
+	_, err := r.db.ExecContext(ctx, `INSERT INTO marketplace_audit
+		(kind, app_id, version, channel, actor_sub, actor_name, detail, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		ev.Kind, ev.AppID, ev.Version, ev.Channel, ev.ActorSub, ev.ActorName, ev.Detail, ev.CreatedAt)
+	return err
 }
 
 const appMetadataColumns = `app_id, long_description, homepage, license, screenshots, publisher, categories, updated_at`
@@ -1073,6 +1086,14 @@ func (m *MemoryRepository) appendAuditLocked(ev AuditEvent) {
 	m.nextAudit++
 	ev.ID = m.nextAudit
 	m.audit = append(m.audit, ev)
+}
+
+// InsertAudit appends one audit row.
+func (m *MemoryRepository) InsertAudit(_ context.Context, ev AuditEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.appendAuditLocked(ev)
+	return nil
 }
 
 func (m *MemoryRepository) ListPublishedChannel(_ context.Context, channel string) ([]Package, error) {

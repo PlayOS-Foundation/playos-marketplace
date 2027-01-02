@@ -345,6 +345,109 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/apps/{app_id}/media:
+    get:
+      summary: List stored store-hosted media for an app (Sprint 177)
+      description: |
+        Public list of the app's uploaded media files (PNG/JPEG screenshots stored at
+        `<data>/media/<app_id>/<name>` and served at `<PublicBaseURL>/media/<app_id>/<name>`).
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+      responses:
+        '200':
+          description: Stored media for the app
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, app_id, media]
+                properties:
+                  ok: {type: boolean}
+                  app_id: {type: string}
+                  media:
+                    type: array
+                    items: {$ref: '#/components/schemas/MediaItem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/marketplace/apps/{app_id}/media/{name}:
+    put:
+      summary: Upload a screenshot/media image for an app (owner or admin; audited, Sprint 177)
+      description: |
+        Raw image body (PNG or JPEG, 16..4096 px, <= `PLAYOS_MARKETPLACE_MAX_MEDIA_BYTES`,
+        default 5 MiB). `name` must match `^[a-z0-9][a-z0-9._-]{0,63}$` and carry a
+        `.png`/`.jpg`/`.jpeg` extension matching the sniffed image type. Overwriting an
+        existing name is allowed (atomic replace, new ETag); a new name past 16 stored
+        files per app returns `409 media_limit`. Audited as `media_upload`
+        (empty `version`/`channel`, `detail` = name).
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - name: name
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: {type: string, format: binary}
+          image/jpeg:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Stored media
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaUploadResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Media limit reached (`media_limit`)
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Error'}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+    delete:
+      summary: Remove a stored media image (owner or admin; audited, Sprint 177)
+      description: Audited as `media_delete` (empty `version`/`channel`, `detail` = name).
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - name: name
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, app_id, name, removed]
+                properties:
+                  ok: {type: boolean}
+                  app_id: {type: string}
+                  name: {type: string}
+                  removed: {type: boolean}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /media/{app_id}/{name}:
+    get:
+      summary: Serve a stored store-hosted screenshot/media image (public data path)
+      parameters:
+        - $ref: '#/components/parameters/AppID'
+        - name: name
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Image bytes (ETag = sha256, Cache-Control public max-age=300)
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+        '304': {description: Not modified (matching If-None-Match)}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/marketplace/packages:
     get:
       summary: List packages (publisher owns; admin sees all)
@@ -605,7 +708,7 @@ paths:
           schema: {type: string}
         - name: kind
           in: query
-          schema: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update]}
+          schema: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update, media_upload, media_delete]}
         - name: actor_sub
           in: query
           schema: {type: string}
@@ -631,7 +734,7 @@ paths:
                       type: object
                       properties:
                         id: {type: integer}
-                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update]}
+                        kind: {type: string, enum: [channel_publish, channel_unpublish, metadata_update, app_metadata_update, featured_update, media_upload, media_delete]}
                         app_id: {type: string}
                         version: {type: string}
                         channel: {type: string}
@@ -706,6 +809,25 @@ components:
       description: Dependency unavailable
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   schemas:
+    MediaUploadResult:
+      allOf:
+        - $ref: '#/components/schemas/MediaItem'
+        - type: object
+          required: [ok, app_id]
+          properties:
+            ok: {type: boolean}
+            app_id: {type: string}
+    MediaItem:
+      type: object
+      required: [name, url, content_type, size, width, height, sha256]
+      properties:
+        name: {type: string}
+        url: {type: string}
+        content_type: {type: string, enum: [image/png, image/jpeg]}
+        size: {type: integer}
+        width: {type: integer}
+        height: {type: integer}
+        sha256: {type: string}
     Error:
       type: object
       required: [ok, error]

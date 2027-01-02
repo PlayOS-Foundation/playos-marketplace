@@ -46,6 +46,7 @@ runbook is [`docs/vps-deploy.md`](vps-deploy.md) (Sprint 118, `store.playos.dev`
 | `PLAYOS_MARKETPLACE_ISSUER` | `https://auth.playos.dev/realms/playos` | Expected JWT `iss` |
 | `PLAYOS_MARKETPLACE_JWKS_URL` | `http://keycloak:8080/realms/playos/protocol/openid-connect/certs` | Keycloak JWKS endpoint (public URL for non-compose runs) |
 | `PLAYOS_MARKETPLACE_CLIENTS` | `playos-web,playos-publisher,playos-cli` | Allowed token `azp`/`aud` clients |
+| `PLAYOS_MARKETPLACE_MAX_MEDIA_BYTES` | `5242880` | Max uploaded screenshot/media image body (64 KiB–10 MiB; Sprint 177) |
 | `PLAYOS_MARKETPLACE_MAX_UPLOAD_BYTES` | `1073741824` | Max `.gpk` upload (1 GiB) |
 | `PLAYOS_MARKETPLACE_MAX_API_VERSION` | `1` | Max package/manifest `api_version` |
 | `PLAYOS_MARKETPLACE_ARCHITECTURES` | `x86_64` | Allowed package architectures |

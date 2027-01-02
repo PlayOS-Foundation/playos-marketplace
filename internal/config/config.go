@@ -44,6 +44,7 @@ type Config struct {
 	JWKSURL             string
 	Clients             []string
 	MaxUploadBytes      int64
+	MaxMediaBytes       int64
 	MaxAPIVersion       int
 	Architectures       []string
 	DeltaMaxBases       int
@@ -148,6 +149,15 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		cfg.MaxUploadBytes = n
 	} else {
 		cfg.MaxUploadBytes = 1024 * 1024 * 1024
+	}
+	if v := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_MAX_MEDIA_BYTES")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 64*1024 || n > 10*1024*1024 {
+			return Config{}, fmt.Errorf("invalid PLAYOS_MARKETPLACE_MAX_MEDIA_BYTES %q", v)
+		}
+		cfg.MaxMediaBytes = n
+	} else {
+		cfg.MaxMediaBytes = 5 * 1024 * 1024
 	}
 	if v := strings.TrimSpace(getenv("PLAYOS_MARKETPLACE_MAX_API_VERSION")); v != "" {
 		n, err := strconv.Atoi(v)
